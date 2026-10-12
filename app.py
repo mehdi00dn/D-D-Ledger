@@ -4,28 +4,1066 @@ import uuid
 import io
 import json
 import zipfile
-from datetime import datetime
+import hashlib
+import hmac
+import secrets
+from urllib.parse import urlparse
+from datetime import datetime, timedelta
+from functools import wraps
 from flask import (
     Flask, render_template, request, redirect, url_for,
-    send_from_directory, jsonify, flash, send_file
+    jsonify, flash, send_file, g, abort, session
 )
-from werkzeug.utils import secure_filename
-from PIL import Image
-from database import get_db, init_db
+from werkzeug.security import generate_password_hash, check_password_hash, safe_join
+import nh3
+import psycopg.errors as pgerr
+from markupsafe import Markup
+import security
+import realtime
+from concurrent.futures import ThreadPoolExecutor
+from flask import Response
+import images
+import fog
+import dnd5e
+import srd
+import importer
+from storage import get_storage, StorageError, UPLOADS, TEMP
+from database import get_db, init_db, init_app as init_database_app, UniqueViolation
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-UPLOAD_DIR = os.path.join(BASE_DIR, 'uploads')
-ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg', 'gif', 'webp'}
-OPTIMIZE_THRESHOLD_BYTES = 1 * 1024 * 1024  # 1MB
-OPTIMIZE_MAX_DIMENSION = 2000  # px, on the longest edge
 
 app = Flask(__name__)
-app.secret_key = 'dnd-campaign-manager-dev-key'
-app.config['MAX_CONTENT_LENGTH'] = 16 * 1024 * 1024  # 16MB uploads
 
 
-def allowed_file(filename):
-    return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
+# ---------------- SECURITY CONFIGURATION ----------------
+def _is_production():
+    return bool(os.environ.get('VERCEL') or os.environ.get('FLASK_ENV') == 'production'
+                or os.environ.get('REQUIRE_SECRET_KEY') == '1')
+
+
+def _load_secret_key():
+    """The key that signs login cookies.  In production it MUST be configured: a missing,
+    short or well-known key would let anyone forge a login cookie, so we refuse to start."""
+    key = os.environ.get('SECRET_KEY', '')
+    if _is_production():
+        if len(key) < 32 or key in ('dnd-campaign-manager-dev-key', 'change-me', 'secret', 'dev'):
+            raise RuntimeError('SECRET_KEY is missing or too weak. Set it to a random string of at least 32 '
+                               "characters: python -c \"import secrets; print(secrets.token_hex(32))\"")
+        return key
+    if not key:
+        key = secrets.token_hex(32)          # local development: random per run (logins reset on restart)
+        print('WARNING: SECRET_KEY is not set - using a random one for this run.')
+    return key
+
+
+app.secret_key = _load_secret_key()
+_SECURE_COOKIES = _is_production() or os.environ.get('SECURE_COOKIES') == '1'
+app.config.update(
+    MAX_CONTENT_LENGTH=16 * 1024 * 1024,                    # 16MB per form post
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE='Lax',
+    SESSION_COOKIE_SECURE=_SECURE_COOKIES,
+    SESSION_COOKIE_NAME='__Host-ledger' if _SECURE_COOKIES else 'ledger_session',
+    PERMANENT_SESSION_LIFETIME=timedelta(days=30),
+    # Header holding the real client IP when behind a trusted proxy (Vercel sets x-vercel-forwarded-for).
+    CLIENT_IP_HEADER=os.environ.get('CLIENT_IP_HEADER') or ('x-vercel-forwarded-for' if os.environ.get('VERCEL') else None),
+)
+init_database_app(app)   # one DB connection per request, always released in teardown
+
+CAMPAIGN_SETTING_PRESETS = ('Forgotten Realms', 'Eberron', 'Homebrew')
+CAMPAIGN_STATUS_CHOICES = ('active', 'on_hold', 'completed', 'archived')
+CAMPAIGN_ACCESS_CHOICES = ('private', 'invite_link')
+
+
+def _resolve_campaign_setting(form):
+    """The Setting/World dropdown collapses to a single TEXT column: one of
+    the presets verbatim, or whatever the user typed once they picked
+    Custom. Nothing to resolve if they left it on 'Not set'."""
+    preset = form.get('setting_preset', '')
+    if preset == '__custom__':
+        return form.get('setting_custom', '').strip() or None
+    return preset or None
+
+
+def _split_campaign_setting(value):
+    """Inverse of _resolve_campaign_setting, for re-populating the form:
+    is the stored value one of the presets, or a custom one the DM typed?"""
+    if not value:
+        return '', ''
+    if value in CAMPAIGN_SETTING_PRESETS:
+        return value, ''
+    return '__custom__', value
+
+
+def _campaign_status_field(form):
+    val = form.get('status', 'active')
+    return val if val in CAMPAIGN_STATUS_CHOICES else 'active'
+
+
+def _campaign_access_field(form):
+    val = form.get('access_mode', 'private')
+    return val if val in CAMPAIGN_ACCESS_CHOICES else 'private'
+
+
+# ---------------- AUTH (Phase F) ----------------
+# Full accounts: anyone can self-register, and every route requires a
+# logged-in session except the handful that must stay reachable to get one.
+
+PUBLIC_ENDPOINTS = {'login', 'register', 'static', 'healthz'}
+
+
+# Which classification of connection failure gets which fixed, secret-free hint.
+_CONNECT_HINTS = (
+    ('tenant or user not found', 'The pooler does not recognise the username/host. Copy the Transaction-pooler '
+                                 'string from the Supabase dashboard exactly (user is postgres.<project-ref>).'),
+    ('password authentication failed', 'Wrong database password - or it contains characters such as @ / # % : '
+                                       'that must be URL-encoded inside DATABASE_URL.'),
+    ('could not translate host name', 'The host name in DATABASE_URL is wrong or malformed.'),
+    ('invalid', 'DATABASE_URL is malformed (special characters in the password need URL-encoding).'),
+    ('timeout', 'The database did not answer in time (wrong host/port, or the Supabase project is paused).'),
+    ('connection refused', 'Nothing is listening at that host/port (use the pooler on port 6543).'),
+)
+
+
+@app.route('/healthz')
+def healthz():
+    """Deployment diagnostic: is the database reachable, and is the schema applied?
+    Public, but returns only fixed hints - never connection strings or raw errors
+    (those go to the server log)."""
+    def reply(payload, code):
+        resp = jsonify(payload)
+        resp.status_code = code
+        resp.headers['Cache-Control'] = 'no-store'
+        return resp
+
+    try:
+        db = get_db()
+        db.execute('SELECT 1').fetchone()
+    except Exception as exc:                                  # noqa: BLE001 - diagnostic
+        app.logger.error('healthz: database connection failed: %s: %s', type(exc).__name__, exc)
+        text = str(exc).lower()
+        hint = next((h for needle, h in _CONNECT_HINTS if needle in text),
+                    'Could not connect. Check DATABASE_URL (Supabase Transaction-pooler string, port 6543) '
+                    'and the Vercel logs.')
+        return reply({'ok': False, 'stage': 'connect', 'error': type(exc).__name__, 'hint': hint}, 503)
+    try:
+        has_users = db.execute("SELECT to_regclass('public.users') IS NOT NULL AS ok").fetchone()['ok']
+        if not has_users:
+            return reply({'ok': False, 'stage': 'schema',
+                          'hint': 'Connected, but the tables do not exist yet. Run "python migrate.py" '
+                                  '(or paste supabase_setup.sql into the Supabase SQL editor).'}, 503)
+        applied = [r['version'] for r in db.execute('SELECT version FROM schema_migrations ORDER BY version')] \
+            if db.execute("SELECT to_regclass('public.schema_migrations') IS NOT NULL AS ok").fetchone()['ok'] else []
+        storage_ok, storage_hint = get_storage().check()
+        if not storage_ok:
+            return reply({'ok': False, 'stage': 'storage', 'migrations': applied, 'hint': storage_hint}, 503)
+        return reply({'ok': True, 'stage': 'ready', 'migrations': applied, 'storage': get_storage().name}, 200)
+    except Exception as exc:                                  # noqa: BLE001 - diagnostic
+        app.logger.error('healthz: schema check failed: %s: %s', type(exc).__name__, exc)
+        return reply({'ok': False, 'stage': 'schema', 'error': type(exc).__name__,
+                      'hint': 'Connected, but the schema check failed - see the Vercel logs.'}, 503)
+
+
+def _csrf_token():
+    token = session.get('csrf_token')
+    if not token:
+        token = session['csrf_token'] = secrets.token_urlsafe(32)
+    return token
+
+
+app.jinja_env.globals['csrf_token'] = _csrf_token
+app.jinja_env.globals['csrf_field'] = lambda: Markup('<input type="hidden" name="csrf_token" value="%s">' % _csrf_token())
+
+
+@app.before_request
+def csrf_protect():
+    """Every state-changing request must prove it came from one of our own pages:
+    a per-session token (form field or X-CSRF-Token header), plus a same-origin check."""
+    if request.method in ('GET', 'HEAD', 'OPTIONS'):
+        return
+    origin = request.headers.get('Origin')
+    if (origin and urlparse(origin).netloc != request.host) or request.headers.get('Sec-Fetch-Site') == 'cross-site':
+        return _reject_request('Cross-site requests are not allowed.', 403)
+    sent = request.headers.get('X-CSRF-Token') or request.form.get('csrf_token', '')
+    expected = session.get('csrf_token', '')
+    if not expected or not sent or not hmac.compare_digest(str(sent), expected):
+        return _reject_request('Your session expired or the form was not valid. Reload the page and try again.', 403)
+
+
+def _wants_json():
+    return request.is_json or '/api/' in request.path or request.path.startswith('/uploads/sign')
+
+
+def _reject_request(message, status):
+    if _wants_json():
+        return jsonify({'error': message}), status
+    return Response(message, status=status, mimetype='text/plain')
+
+
+@app.before_request
+def require_login():
+    if request.endpoint is None or request.endpoint in PUBLIC_ENDPOINTS:
+        return
+    if not session.get('user_id'):
+        return redirect(url_for('login', next=request.path))
+
+
+# Every ID in a URL must belong to the campaign in that URL (and children to their parent).
+# Enforced here, once, for ALL routes -- a route cannot forget it.  A resource that does not
+# exist at all is left to the route's own handling (stale links keep redirecting gracefully);
+# one that exists in ANOTHER campaign is a hard 404.
+_SCOPE_OWNER_SQL = {
+    'map_id': 'SELECT campaign_id AS owner FROM maps WHERE id = ?',
+    'char_id': 'SELECT campaign_id AS owner FROM characters WHERE id = ?',
+    'group_id': 'SELECT campaign_id AS owner FROM groups WHERE id = ?',
+    'pid': 'SELECT c.campaign_id AS owner FROM battle_participants bp JOIN characters c ON c.id = bp.character_id WHERE bp.id = ?',
+}
+_SCOPE_PARENT_SQL = {            # arg -> (SQL returning the parent id, name of the parent arg)
+    'drawing_id': ('SELECT map_id AS parent FROM map_drawings WHERE id = ?', 'map_id'),
+    'pin_id': ('SELECT map_id AS parent FROM map_pins WHERE id = ?', 'map_id'),
+    'sheet_id': ('SELECT character_id AS parent FROM character_sheets WHERE id = ?', 'char_id'),
+}
+# URL arguments the policy knows about.  tests/test_authorization_matrix.py fails if a route
+# introduces an argument that is not listed here (so a new kind of ID cannot slip through).
+# invitation_id / notification_id are not campaign-scoped: each is checked against the logged-in user in its route
+# (an invitation is only ever visible to the person invited; a notification only to its recipient).
+SCOPED_URL_ARGS = {'campaign_id', 'user_id', 'filename', 'token', 'invitation_id', 'notification_id'} | set(_SCOPE_OWNER_SQL) | set(_SCOPE_PARENT_SQL)
+
+
+@app.before_request
+def enforce_resource_scope():
+    args = request.view_args or {}
+    campaign_id = getattr(g, 'campaign_id', None)     # set (and popped from view_args) by the URL preprocessor
+    if campaign_id is None:
+        return
+    db = get_db()
+    for name, sql in _SCOPE_OWNER_SQL.items():
+        if name in args:
+            row = db.execute(sql, (args[name],)).fetchone()
+            if row is not None and row['owner'] != campaign_id:
+                abort(404)
+    for name, (sql, parent_name) in _SCOPE_PARENT_SQL.items():
+        if name in args:
+            row = db.execute(sql, (args[name],)).fetchone()
+            if row is not None and row['parent'] != args.get(parent_name):
+                abort(404)
+
+
+DUMMY_PASSWORD_HASH = generate_password_hash('not-a-real-password')   # equalises login timing for unknown users
+
+
+def client_ip():
+    header = app.config.get('CLIENT_IP_HEADER')
+    raw = request.headers.get(header, '') if header else ''
+    ip = raw.split(',')[0].strip()[:45]
+    return ip or request.remote_addr or 'unknown'
+
+
+def _wait_message(seconds):
+    minutes = max(1, (seconds + 59) // 60)
+    return 'Too many attempts. Please try again in %d minute%s.' % (minutes, '' if minutes == 1 else 's')
+
+
+def _safe_next(path):
+    """Only ever redirect to a path on this site (blocks //host, /\\host, scheme URLs, control chars)."""
+    if not path or not isinstance(path, str) or len(path) > 2000 or '\\' in path or any(ord(c) < 32 for c in path):
+        return None
+    parts = urlparse(path)
+    if parts.scheme or parts.netloc or not path.startswith('/') or path.startswith('//'):
+        return None
+    return path
+
+
+def _start_session(user_id, username, remember=True):
+    """Fresh session on login: drops anything an earlier visitor of this browser left behind.
+    remember=True issues a persistent cookie (PERMANENT_SESSION_LIFETIME); False makes it a
+    plain session cookie that the browser drops when it's closed."""
+    session.clear()
+    session['user_id'] = user_id
+    session['username'] = username
+    session['csrf_token'] = secrets.token_urlsafe(32)
+    session.permanent = remember
+
+
+def _username_error(username):
+    if not username:
+        return 'Username and password are required.'
+    if not (3 <= len(username) <= 32) or username != username.strip() or not username.isprintable() or any(c in username for c in '<>'):
+        return 'Username must be 3-32 characters (letters, numbers, spaces and symbols; no < or >).'
+    return None
+
+
+@app.route('/register', methods=['GET', 'POST'])
+def register():
+    if request.method == 'POST':
+        username = request.form.get('username', '').strip()
+        password = request.form.get('password', '')
+        confirm = request.form.get('confirm', '')
+        ip = client_ip()
+
+        db = get_db()
+        wait = security.register_blocked_for(db, app.secret_key, ip)
+        if wait:
+            db.close()
+            return render_template('register.html', error=_wait_message(wait), username=username, next=request.form.get('next', '')), 429
+        security.record_registration(db, app.secret_key, ip)
+        db.commit()
+
+        error = None
+        if not username or not password:
+            error = 'Username and password are required.'
+        elif _username_error(username):
+            error = _username_error(username)
+        elif password != confirm:
+            error = 'Passwords do not match.'
+        elif len(password) < 8:
+            error = 'Password must be at least 8 characters.'
+        elif len(password) > 128:
+            error = 'Password must be at most 128 characters.'
+
+        if error is None and db.execute('SELECT id FROM users WHERE lower(username) = lower(?)', (username,)).fetchone():
+            error = 'That username is already taken.'
+        if error:
+            db.close()
+            return render_template('register.html', error=error, username=username, next=request.form.get('next', ''))
+
+        try:
+            cur = db.execute('INSERT INTO users (username, password_hash) VALUES (?, ?)',
+                              (username, generate_password_hash(password)))
+        except UniqueViolation:      # two people registering the same name at once
+            db.rollback()
+            db.close()
+            return render_template('register.html', error='That username is already taken.', username=username, next=request.form.get('next', ''))
+        user_id = cur.lastrowid
+        db.commit()
+        db.close()
+
+        _start_session(user_id, username)
+        return redirect(_safe_next(request.form.get('next', '')) or url_for('campaigns_list'))
+    return render_template('register.html', error=None, username='', next=request.args.get('next', ''))
+
+
+@app.route('/login', methods=['GET', 'POST'])
+def login():
+    if request.method == 'POST':
+        username = request.form.get('username', '').strip()[:200]
+        password = request.form.get('password', '')[:1024]
+        next_value = request.form.get('next', '')
+        ip = client_ip()
+        db = get_db()
+
+        wait = security.login_blocked_for(db, app.secret_key, username, ip)
+        if wait:
+            db.close()
+            return render_template('login.html', error=_wait_message(wait), username=username, next=next_value), 429
+
+        user = db.execute('SELECT * FROM users WHERE lower(username) = lower(?)', (username,)).fetchone()
+        stored_hash = (user['password_hash'] if user else None) or DUMMY_PASSWORD_HASH     # always do one hash check
+        password_ok = check_password_hash(stored_hash, password)
+        if user is None or not user['password_hash'] or not password_ok:
+            security.record_login_failure(db, app.secret_key, username, ip)
+            db.commit()
+            db.close()
+            return render_template('login.html', error='Incorrect username or password.', username=username, next=next_value)
+
+        security.clear_login_failures(db, app.secret_key, username, ip)
+        db.commit()
+        db.close()
+        _start_session(user['id'], user['username'], remember=bool(request.form.get('remember')))
+        return redirect(_safe_next(next_value or request.args.get('next')) or url_for('campaigns_list'))
+    return render_template('login.html', error=None, username='', next=request.args.get('next', ''))
+
+
+@app.route('/logout', methods=['POST'])
+def logout():
+    session.clear()
+    return redirect(url_for('login'))
+
+
+# ---------------- CAMPAIGN SCOPING (Phase C) ----------------
+# Every data-bearing route lives under /campaigns/<campaign_id>/... . These
+# three pieces work together so that (a) view functions don't each need a
+# campaign_id parameter, and (b) none of the existing url_for() calls in this
+# file or in the templates needed to change to pass campaign_id explicitly.
+
+@app.url_value_preprocessor
+def _pull_campaign_id(endpoint, values):
+    """Pull campaign_id out of the URL and into g before the view function
+    is called, so view function signatures stay exactly as they were."""
+    if values is not None and 'campaign_id' in values:
+        g.campaign_id = values.pop('campaign_id')
+
+
+@app.url_defaults
+def _inject_campaign_id(endpoint, values):
+    """Mirror of the preprocessor above: when url_for() targets an endpoint
+    that needs campaign_id and none was passed explicitly, fill in the
+    current request's campaign_id automatically."""
+    if 'campaign_id' in values:
+        return
+    if app.url_map.is_endpoint_expecting(endpoint, 'campaign_id'):
+        campaign_id = getattr(g, 'campaign_id', None)
+        if campaign_id is not None:
+            values['campaign_id'] = campaign_id
+
+
+def campaign_access_required(view_func):
+    """Confirms the campaign in the URL exists AND the logged-in user is
+    one of its members, exposing the campaign as g.campaign, their
+    ownership role as g.campaign_role ('owner'/'member'), and their in-game
+    status as g.campaign_status ('dm'/'player') plus the g.is_dm shortcut.
+    This replaces Phase C/D's existence-only stub now that real accounts
+    exist -- a valid campaign_id alone is no longer enough."""
+    @wraps(view_func)
+    def wrapped(*args, **kwargs):
+        campaign_id = getattr(g, 'campaign_id', None)
+        if campaign_id is None:
+            abort(404)
+        db = get_db()
+        campaign = db.execute('SELECT * FROM campaigns WHERE id = ?', (campaign_id,)).fetchone()
+        if campaign is None:
+            db.close()
+            abort(404)
+        member = db.execute(
+            'SELECT role, status FROM campaign_members WHERE campaign_id = ? AND user_id = ?',
+            (campaign_id, session['user_id'])
+        ).fetchone()
+        db.close()
+        if member is None:
+            abort(404)  # don't reveal a campaign's existence to non-members
+        g.campaign = campaign
+        g.campaign_role = member['role']
+        g.campaign_status = member['status'] or 'player'
+        g.real_is_dm = g.campaign_status == 'dm'
+        # DL-42: a DM who switched on "View as player" is treated as a Player by every route, so
+        # what they see is exactly what the server sends a Player (redaction included).
+        g.previewing = bool(g.real_is_dm and campaign_id in (session.get('preview_player') or []))
+        if g.previewing:
+            g.campaign_status = 'player'
+        g.is_dm = g.campaign_status == 'dm'
+        session['last_campaign_id'] = campaign_id
+        return view_func(*args, **kwargs)
+    return wrapped
+
+
+@app.route('/campaigns/<int:campaign_id>/preview-as-player', methods=['POST'])
+@campaign_access_required
+def preview_as_player():
+    """DM only (judged by their real status, so it also works to switch the preview off while it
+    is on).  Turns "View as player" on or off for this campaign in the DM's own session."""
+    if not g.real_is_dm:
+        abort(403)
+    on = request.form.get('on') == '1'
+    ids = [i for i in (session.get('preview_player') or []) if i != g.campaign_id]
+    if on:
+        ids.append(g.campaign_id)
+    session['preview_player'] = ids
+    # Go back to the page the DM was on (same campaign only), else the battle screen.
+    path = urlparse(request.referrer or '').path
+    prefix = f'/campaigns/{g.campaign_id}/'
+    return redirect(path if path.startswith(prefix) and not path.startswith('//') else url_for('battle_view'))
+
+
+def dm_required(view_func):
+    """Stacks on top of campaign_access_required. Rejects the request with
+    403 unless the logged-in member's in-game status is Dungeon Master --
+    used on every battle- and map-mutating route so a Player's access is
+    enforced server-side, not just hidden in the UI."""
+    @wraps(view_func)
+    def wrapped(*args, **kwargs):
+        if not getattr(g, 'is_dm', False):
+            abort(403)
+        return view_func(*args, **kwargs)
+    return wrapped
+
+
+def can_delete(created_by):
+    """Deleting is for the campaign's owner and for whoever made the thing -- nobody else, DMs included."""
+    return g.campaign_role == 'owner' or (created_by is not None and created_by == session.get('user_id'))
+
+
+def require_can_delete(created_by):
+    if not can_delete(created_by):
+        abort(403)
+
+
+# ---------------- CAMPAIGNS (Phase D) ----------------
+
+@app.route('/campaigns')
+def campaigns_list():
+    db = get_db()
+    campaigns = db.execute('''
+        SELECT c.*, cm.role AS my_role,
+               (SELECT COUNT(*) FROM characters WHERE campaign_id = c.id AND is_temp_familiar = 0) AS character_count,
+               (SELECT COUNT(*) FROM groups WHERE campaign_id = c.id) AS group_count,
+               (SELECT COUNT(*) FROM maps WHERE campaign_id = c.id) AS map_count
+        FROM campaigns c
+        JOIN campaign_members cm ON cm.campaign_id = c.id AND cm.user_id = ?
+        ORDER BY c.created_at DESC
+    ''', (session['user_id'],)).fetchall()
+    db.close()
+    return render_template('campaigns_list.html', campaigns=campaigns)
+
+
+@app.route('/campaigns/new', methods=['GET', 'POST'])
+def campaign_new():
+    if request.method == 'POST':
+        name = request.form.get('name', '').strip() or 'Untitled Campaign'
+        description = request.form.get('description', '').strip()
+        avatar_path = save_upload_field('avatar', 'avatars')
+        setting = _resolve_campaign_setting(request.form)
+        status = _campaign_status_field(request.form)
+        access_mode = _campaign_access_field(request.form)
+        db = get_db()
+        cur = db.execute('''
+            INSERT INTO campaigns (name, description, avatar_path, setting, status, access_mode)
+            VALUES (?, ?, ?, ?, ?, ?)
+        ''', (name, description, avatar_path, setting, status, access_mode))
+        campaign_id = cur.lastrowid
+        db.execute('INSERT INTO campaign_members (campaign_id, user_id, role, status) VALUES (?, ?, ?, ?)',
+                   (campaign_id, session['user_id'], 'owner', 'dm'))
+        db.commit()
+        db.close()
+        session['last_campaign_id'] = campaign_id
+        return redirect(url_for('characters_list', campaign_id=campaign_id))
+    setting_preset, setting_custom = _split_campaign_setting(None)
+    return render_template('campaign_form.html', campaign=None, members=None,
+                            setting_preset=setting_preset, setting_custom=setting_custom)
+
+
+@app.route('/campaigns/<int:campaign_id>/edit', methods=['GET', 'POST'])
+@campaign_access_required
+def campaign_edit():
+    db = get_db()
+    if request.method == 'POST':
+        if g.campaign_role != 'owner':
+            abort(403)
+        name = request.form.get('name', '').strip() or 'Untitled Campaign'
+        description = request.form.get('description', '').strip()
+        avatar_path = save_upload_field('avatar', 'avatars')
+        remove_avatar = request.form.get('remove_avatar') == '1'
+        if avatar_path:
+            old = db.execute('SELECT avatar_path FROM campaigns WHERE id = ?', (g.campaign_id,)).fetchone()
+            if old and old['avatar_path']:
+                delete_upload(old['avatar_path'])
+            db.execute('UPDATE campaigns SET avatar_path = ? WHERE id = ?', (avatar_path, g.campaign_id))
+        elif remove_avatar:
+            old = db.execute('SELECT avatar_path FROM campaigns WHERE id = ?', (g.campaign_id,)).fetchone()
+            if old and old['avatar_path']:
+                delete_upload(old['avatar_path'])
+            db.execute('UPDATE campaigns SET avatar_path = NULL WHERE id = ?', (g.campaign_id,))
+        setting = _resolve_campaign_setting(request.form)
+        status = _campaign_status_field(request.form)
+        access_mode = _campaign_access_field(request.form)
+        db.execute('''
+            UPDATE campaigns SET name = ?, description = ?, setting = ?, status = ?, access_mode = ?
+            WHERE id = ?
+        ''', (name, description, setting, status, access_mode, g.campaign_id))
+        if access_mode != 'invite_link':           # leaving invite-link mode kills every outstanding link for good
+            db.execute('UPDATE campaign_invite_links SET revoked_at = ' + _UTC_NOW + ' WHERE campaign_id = ? AND revoked_at IS NULL',
+                       (g.campaign_id,))
+        db.commit()
+        db.close()
+        return redirect(url_for('campaigns_list'))
+    campaign = g.campaign
+    members = db.execute('''
+        SELECT u.id, u.username, cm.role, cm.status
+        FROM campaign_members cm JOIN users u ON cm.user_id = u.id
+        WHERE cm.campaign_id = ?
+        ORDER BY cm.role DESC, lower(u.username) ASC
+    ''', (g.campaign_id,)).fetchall()
+    invitations = db.execute('''
+        SELECT i.invited_user_id AS id, i.status, u.username
+        FROM campaign_invitations i JOIN users u ON u.id = i.invited_user_id
+        WHERE i.campaign_id = ? AND i.state = 'pending'
+        ORDER BY lower(u.username) ASC
+    ''', (g.campaign_id,)).fetchall() if g.campaign_role == 'owner' else []
+    invite_links = db.execute('''
+        SELECT id, created_at, expires_at, max_uses, use_count, revoked_at,
+               (expires_at <= ''' + _UTC_NOW + ''') AS expired
+        FROM campaign_invite_links WHERE campaign_id = ? ORDER BY id DESC LIMIT 15
+    ''', (g.campaign_id,)).fetchall() if g.campaign_role == 'owner' and campaign['access_mode'] == 'invite_link' else []
+    db.close()
+    new_invite_link = session.pop('new_invite_link', None) if g.campaign_role == 'owner' else None
+    setting_preset, setting_custom = _split_campaign_setting(campaign['setting'])
+    return render_template('campaign_form.html', campaign=campaign, members=members, invitations=invitations,
+                            invite_links=invite_links, new_invite_link=new_invite_link,
+                            setting_preset=setting_preset, setting_custom=setting_custom)
+
+
+_UTC_NOW = "(CURRENT_TIMESTAMP AT TIME ZONE 'UTC')"
+MAX_PENDING_INVITATIONS = 25          # open invitations per campaign (keeps invites from being used to spam people)
+STATUS_LABELS = {'dm': 'DM', 'player': 'Player'}
+
+
+def notify(db, user_id, kind, title, body='', link=None, invitation_id=None):
+    """Add an in-app notification for one user (the caller commits)."""
+    if link and not (link.startswith('/') and not link.startswith('//')):
+        link = None                                         # notification links are in-app paths only, never an external URL
+    db.execute('INSERT INTO notifications (user_id, kind, title, body, link, invitation_id) VALUES (?, ?, ?, ?, ?, ?)',
+               (user_id, kind, title[:200], body[:500], link, invitation_id))
+
+
+def unread_notification_count():
+    """Unread notifications for the logged-in user (one cheap query per request, shown as the sidebar badge)."""
+    if not session.get('user_id'):
+        return 0
+    if not hasattr(g, '_unread_notifications'):
+        db = get_db()
+        g._unread_notifications = db.execute('SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND read_at IS NULL',
+                                              (session['user_id'],)).fetchone()['n']
+        db.close()
+    return g._unread_notifications
+
+
+app.jinja_env.globals['unread_notification_count'] = unread_notification_count
+
+
+@app.route('/campaigns/<int:campaign_id>/members/add', methods=['POST'])
+@campaign_access_required
+def campaign_member_add():
+    """Owner-only: INVITE a user.  Nobody is added to the campaign here -- the invited user gets a
+    notification and joins only if they accept (see invitation_accept)."""
+    if g.campaign_role != 'owner':
+        abort(403)
+    data = request.get_json(silent=True) or request.form
+    username = (data.get('username') or '').strip()
+    status = data.get('status') if data.get('status') in ('dm', 'player') else 'player'
+    db = get_db()
+    if not username:
+        db.close()
+        return _reject_request('Enter a username to invite.', 400)
+    user = db.execute('SELECT id, username FROM users WHERE lower(username) = lower(?)', (username,)).fetchone()
+    if not user:
+        db.close()
+        return _reject_request('No user found with that username.', 404)
+    if user['id'] == session['user_id']:
+        db.close()
+        return _reject_request("You're already the owner of this campaign.", 400)
+    existing = db.execute('SELECT id FROM campaign_members WHERE campaign_id = ? AND user_id = ?',
+                           (g.campaign_id, user['id'])).fetchone()
+    if existing:
+        db.close()
+        return _reject_request('%s is already a member of this campaign.' % user['username'], 400)
+    pending = db.execute("SELECT COUNT(*) AS n FROM campaign_invitations WHERE campaign_id = ? AND state = 'pending'",
+                         (g.campaign_id,)).fetchone()['n']
+    if pending >= MAX_PENDING_INVITATIONS:
+        db.close()
+        return _reject_request('This campaign already has %d open invitations. Cancel some before inviting more.' % MAX_PENDING_INVITATIONS, 400)
+    try:
+        # Invitees never join as owner -- ownership is granted separately (see campaign_member_make_owner).
+        inv_id = db.execute('INSERT INTO campaign_invitations (campaign_id, invited_user_id, invited_by_id, status) VALUES (?, ?, ?, ?)',
+                            (g.campaign_id, user['id'], session['user_id'], status)).lastrowid
+    except UniqueViolation:         # the partial unique index: this person already has an open invitation
+        db.rollback()
+        db.close()
+        return _reject_request('%s already has a pending invitation to this campaign.' % user['username'], 400)
+    notify(db, user['id'], 'campaign_invite', '%s invited you to %s' % (session['username'], g.campaign['name']),
+           'You would join as a %s.' % STATUS_LABELS[status], url_for('notifications_page'), inv_id)
+    db.commit()
+    db.close()
+    if _wants_json():
+        return jsonify({'ok': True, 'pending': True, 'username': user['username'], 'status': status,
+                        'user_id': user['id'], 'invitation_id': inv_id})
+    return redirect(url_for('campaign_edit', campaign_id=g.campaign_id))
+
+
+@app.route('/campaigns/<int:campaign_id>/members/<int:user_id>/uninvite', methods=['POST'])
+@campaign_access_required
+def campaign_member_uninvite(user_id):
+    """Owner-only: withdraw a pending invitation."""
+    if g.campaign_role != 'owner':
+        abort(403)
+    db = get_db()
+    inv = db.execute("SELECT id FROM campaign_invitations WHERE campaign_id = ? AND invited_user_id = ? AND state = 'pending'",
+                     (g.campaign_id, user_id)).fetchone()
+    if inv:
+        db.execute("UPDATE campaign_invitations SET state = 'revoked', responded_at = " + _UTC_NOW + " WHERE id = ? AND state = 'pending'", (inv['id'],))
+        db.execute('UPDATE notifications SET read_at = ' + _UTC_NOW + ' WHERE invitation_id = ? AND read_at IS NULL', (inv['id'],))
+        db.commit()
+    db.close()
+    if _wants_json():
+        return jsonify({'ok': True})
+    return redirect(url_for('campaign_edit', campaign_id=g.campaign_id))
+
+
+# ---------------- INVITE LINKS ----------------
+# The owner creates a link (shown ONCE -- only its hash is stored).  Whoever opens it while logged in can join
+# as a Player until it expires, runs out of uses or is revoked.  Links work only while the campaign's access
+# mode is "invite_link"; switching to Private revokes them all.  Every way a link can be unusable (unknown,
+# expired, revoked, used up, campaign not accepting links) looks identical to the visitor.
+
+INVITE_LINK_LIFETIMES = {'1h': 3600, '1d': 86400, '7d': 7 * 86400, '30d': 30 * 86400}
+INVITE_LINK_MAX_USES_CAP = 500
+MAX_ACTIVE_INVITE_LINKS = 10
+_LINK_LIVE_SQL = ("revoked_at IS NULL AND expires_at > " + _UTC_NOW +
+                  " AND (max_uses IS NULL OR use_count < max_uses)")
+
+
+def _hash_invite_token(token):
+    return hashlib.sha256(str(token).encode()).hexdigest()
+
+
+@app.route('/campaigns/<int:campaign_id>/invite-links', methods=['POST'])
+@campaign_access_required
+def invite_link_create():
+    if g.campaign_role != 'owner':
+        abort(403)
+    data = request.get_json(silent=True) or request.form
+    # Creating a link from the edit page also switches the campaign to Invite Link ("enable"), so the owner can get a
+    # link on the spot without saving the whole form first.  Without it, a private campaign refuses.
+    enable = str(data.get('enable') or '').lower() in ('1', 'true', 'yes', 'on')
+    if g.campaign['access_mode'] != 'invite_link' and not enable:
+        return _reject_request('Switch Access & Privacy to "Invite Link" before creating links.', 400)
+    lifetime = INVITE_LINK_LIFETIMES.get(data.get('expires_in', '7d'))
+    if lifetime is None:
+        return _reject_request('Pick how long the link should last.', 400)
+    raw_uses = str(data.get('max_uses') or '').strip()
+    max_uses = None
+    if raw_uses:
+        if not raw_uses.isdigit() or not 1 <= int(raw_uses) <= INVITE_LINK_MAX_USES_CAP:
+            return _reject_request('Max uses must be a whole number from 1 to %d, or empty for unlimited.' % INVITE_LINK_MAX_USES_CAP, 400)
+        max_uses = int(raw_uses)
+    db = get_db()
+    active = db.execute('SELECT COUNT(*) AS n FROM campaign_invite_links WHERE campaign_id = ? AND ' + _LINK_LIVE_SQL,
+                        (g.campaign_id,)).fetchone()['n']
+    if active >= MAX_ACTIVE_INVITE_LINKS:
+        db.close()
+        return _reject_request('This campaign already has %d active links. Revoke one first.' % MAX_ACTIVE_INVITE_LINKS, 400)
+    token = secrets.token_urlsafe(32)
+    if g.campaign['access_mode'] != 'invite_link':
+        db.execute("UPDATE campaigns SET access_mode = 'invite_link' WHERE id = ?", (g.campaign_id,))
+    cur = db.execute('INSERT INTO campaign_invite_links (campaign_id, created_by_id, token_hash, expires_at, max_uses) '
+                     'VALUES (?, ?, ?, ' + _UTC_NOW + " + (? * interval '1 second'), ?)",
+                     (g.campaign_id, session['user_id'], _hash_invite_token(token), lifetime, max_uses))
+    link_id = cur.lastrowid
+    expires_at = db.execute('SELECT expires_at FROM campaign_invite_links WHERE id = ?', (link_id,)).fetchone()['expires_at']
+    db.commit()
+    db.close()
+    url = url_for('join_via_link', token=token, _external=True)
+    if _wants_json():
+        return jsonify({'ok': True, 'url': url, 'id': link_id, 'expires_at': str(expires_at), 'max_uses': max_uses})
+    session['new_invite_link'] = url                # shown once on the next edit page, then forgotten
+    return redirect(url_for('campaign_edit', campaign_id=g.campaign_id))
+
+
+@app.route('/campaigns/<int:campaign_id>/invite-links/revoke', methods=['POST'])
+@campaign_access_required
+def invite_link_revoke():
+    if g.campaign_role != 'owner':
+        abort(403)
+    raw = request.form.get('link_id') or (request.get_json(silent=True) or {}).get('link_id')
+    if not str(raw or '').isdigit():
+        return _reject_request('Unknown link.', 400)
+    db = get_db()
+    db.execute('UPDATE campaign_invite_links SET revoked_at = ' + _UTC_NOW + ' WHERE id = ? AND campaign_id = ? AND revoked_at IS NULL',
+               (int(raw), g.campaign_id))
+    db.commit()
+    db.close()
+    if _wants_json():
+        return jsonify({'ok': True})
+    return redirect(url_for('campaign_edit', campaign_id=g.campaign_id))
+
+
+def _usable_link(db, token):
+    return db.execute('''
+        SELECT l.id, l.campaign_id, l.created_by_id, c.name AS campaign_name, c.avatar_path
+        FROM campaign_invite_links l JOIN campaigns c ON c.id = l.campaign_id
+        WHERE l.token_hash = ? AND c.access_mode = 'invite_link'
+          AND l.revoked_at IS NULL AND l.expires_at > ''' + _UTC_NOW + '''
+          AND (l.max_uses IS NULL OR l.use_count < l.max_uses)
+    ''', (_hash_invite_token(token),)).fetchone()
+
+
+def _dead_link_page():
+    return render_template('join_link.html', link=None), 404
+
+
+def _is_member(db, campaign_id):
+    return db.execute('SELECT 1 FROM campaign_members WHERE campaign_id = ? AND user_id = ?',
+                      (campaign_id, session['user_id'])).fetchone() is not None
+
+
+@app.route('/join/<token>')
+def join_via_link(token):
+    db = get_db()
+    link = _usable_link(db, token)
+    member = link is not None and _is_member(db, link['campaign_id'])
+    db.close()
+    if link is None:
+        return _dead_link_page()
+    if member:                                      # already in: just go there (nothing is used up)
+        return redirect(url_for('characters_list', campaign_id=link['campaign_id']))
+    return render_template('join_link.html', link=link, token=token)
+
+
+@app.route('/join/<token>', methods=['POST'])
+def join_via_link_accept(token):
+    db = get_db()
+    link = _usable_link(db, token)
+    if link is None:
+        db.close()
+        return _dead_link_page()
+    if _is_member(db, link['campaign_id']):
+        db.close()
+        return redirect(url_for('characters_list', campaign_id=link['campaign_id']))
+    # Spend one use atomically: the conditions are re-checked inside the UPDATE, so two people racing for the
+    # last use cannot both get in.
+    cur = db.execute('UPDATE campaign_invite_links SET use_count = use_count + 1 WHERE id = ? AND ' + _LINK_LIVE_SQL,
+                     (link['id'],))
+    if cur.rowcount == 0:
+        db.rollback()
+        db.close()
+        return _dead_link_page()
+    db.execute("INSERT INTO campaign_members (campaign_id, user_id, role, status) VALUES (?, ?, 'member', 'player') "
+               'ON CONFLICT (campaign_id, user_id) DO NOTHING', (link['campaign_id'], session['user_id']))
+    if link['created_by_id'] and link['created_by_id'] != session['user_id']:
+        notify(db, link['created_by_id'], 'invite_link_joined', '%s joined %s' % (session['username'], link['campaign_name']),
+               'They used your invite link and joined as a Player.', url_for('campaign_edit', campaign_id=link['campaign_id']))
+    db.commit()
+    db.close()
+    return redirect(url_for('characters_list', campaign_id=link['campaign_id']))
+
+
+# ---------------- NOTIFICATIONS + INVITATION RESPONSES ----------------
+# Not campaign-scoped: they belong to the logged-in person.  Every query below filters on
+# session['user_id'], so someone else's invitation or notification is simply "not found".
+
+@app.route('/notifications')
+def notifications_page():
+    db = get_db()
+    rows = db.execute('''
+        SELECT n.id, n.kind, n.title, n.body, n.link, n.created_at, n.read_at, n.invitation_id,
+               i.state AS invite_state, i.status AS invite_status, c.name AS campaign_name
+        FROM notifications n
+        LEFT JOIN campaign_invitations i ON i.id = n.invitation_id
+        LEFT JOIN campaigns c ON c.id = i.campaign_id
+        WHERE n.user_id = ?
+        ORDER BY n.id DESC LIMIT 100
+    ''', (session['user_id'],)).fetchall()
+    db.close()
+    return render_template('notifications.html', notifications=rows)
+
+
+@app.route('/notifications/<int:notification_id>/read', methods=['POST'])
+def notification_read(notification_id):
+    db = get_db()
+    db.execute('UPDATE notifications SET read_at = ' + _UTC_NOW + ' WHERE id = ? AND user_id = ? AND read_at IS NULL',
+               (notification_id, session['user_id']))
+    db.commit()
+    db.close()
+    return redirect(url_for('notifications_page'))
+
+
+@app.route('/notifications/read-all', methods=['POST'])
+def notifications_read_all():
+    db = get_db()
+    db.execute('UPDATE notifications SET read_at = ' + _UTC_NOW + ' WHERE user_id = ? AND read_at IS NULL', (session['user_id'],))
+    db.commit()
+    db.close()
+    return redirect(url_for('notifications_page'))
+
+
+def _respond_to_invitation(invitation_id, accept):
+    db = get_db()
+    inv = db.execute('''
+        SELECT i.*, c.name AS campaign_name FROM campaign_invitations i
+        JOIN campaigns c ON c.id = i.campaign_id
+        WHERE i.id = ? AND i.invited_user_id = ?
+    ''', (invitation_id, session['user_id'])).fetchone()
+    if inv is None:
+        db.close()
+        abort(404)                                         # someone else's (or no such) invitation: indistinguishable
+    new_state = 'accepted' if accept else 'declined'
+    # The state change is the gate: only one response can ever flip a pending invitation, so a double
+    # click or a replay can't add the member twice or notify the owner twice.
+    cur = db.execute("UPDATE campaign_invitations SET state = ?, responded_at = " + _UTC_NOW + " WHERE id = ? AND state = 'pending'",
+                     (new_state, invitation_id))
+    if cur.rowcount == 0:
+        db.close()
+        if inv['state'] == new_state:                      # already did exactly this: harmless
+            return redirect(url_for('characters_list', campaign_id=inv['campaign_id']) if accept else url_for('notifications_page'))
+        return _reject_request('This invitation is no longer open.', 409)
+    if accept:
+        db.execute('''INSERT INTO campaign_members (campaign_id, user_id, role, status) VALUES (?, ?, 'member', ?)
+                       ON CONFLICT (campaign_id, user_id) DO NOTHING''', (inv['campaign_id'], session['user_id'], inv['status']))
+    db.execute('UPDATE notifications SET read_at = ' + _UTC_NOW + ' WHERE invitation_id = ? AND user_id = ? AND read_at IS NULL',
+               (invitation_id, session['user_id']))
+    if inv['invited_by_id']:
+        notify(db, inv['invited_by_id'], 'invite_accepted' if accept else 'invite_declined',
+               '%s %s your invitation' % (session['username'], 'accepted' if accept else 'declined'),
+               'Campaign: %s' % inv['campaign_name'],
+               url_for('campaign_edit', campaign_id=inv['campaign_id']) if accept else None, invitation_id)
+    db.commit()
+    db.close()
+    if accept:
+        return redirect(url_for('characters_list', campaign_id=inv['campaign_id']))
+    return redirect(url_for('notifications_page'))
+
+
+@app.route('/invitations/<int:invitation_id>/accept', methods=['POST'])
+def invitation_accept(invitation_id):
+    return _respond_to_invitation(invitation_id, True)
+
+
+@app.route('/invitations/<int:invitation_id>/decline', methods=['POST'])
+def invitation_decline(invitation_id):
+    return _respond_to_invitation(invitation_id, False)
+
+
+@app.route('/campaigns/<int:campaign_id>/api/members/search')
+@campaign_access_required
+def api_member_search():
+    """Owner-only autocomplete for the invite box: usernames matching the query, excluding
+    anyone already a member. Rate-limited and a minimum query length so it can't be used to
+    enumerate the platform's usernames one keystroke at a time."""
+    if g.campaign_role != 'owner':
+        abort(403)
+    q = request.args.get('q', '').strip()
+    if len(q) < 2:
+        return jsonify({'results': []})
+    db = get_db()
+    secret = app.config['SECRET_KEY']
+    retry = security.member_search_blocked_for(db, secret, session['user_id'], g.campaign_id)
+    if retry:
+        db.close()
+        return jsonify({'error': 'Searching too fast -- try again in a moment.'}), 429
+    security.record_member_search(db, secret, session['user_id'], g.campaign_id)
+    db.commit()
+    like = q.replace('\\', '\\\\').replace('%', r'\%').replace('_', r'\_') + '%'
+    rows = db.execute('''
+        SELECT username FROM users
+        WHERE username ILIKE ? ESCAPE '\\'
+          AND id != ?
+          AND id NOT IN (SELECT user_id FROM campaign_members WHERE campaign_id = ?)
+          AND id NOT IN (SELECT invited_user_id FROM campaign_invitations WHERE campaign_id = ? AND state = 'pending')
+        ORDER BY username ASC LIMIT 8
+    ''', (like, session['user_id'], g.campaign_id, g.campaign_id)).fetchall()
+    db.close()
+    return jsonify({'results': [r['username'] for r in rows]})
+
+
+@app.route('/campaigns/<int:campaign_id>/members/<int:user_id>/status', methods=['POST'])
+@campaign_access_required
+def campaign_member_status(user_id):
+    """Owner-only: set a member's DM/Player status. The owner can change
+    anyone's status at any time, including their own."""
+    if g.campaign_role != 'owner':
+        abort(403)
+    status = request.form.get('status')
+    if status not in ('dm', 'player'):
+        abort(400)
+    db = get_db()
+    db.execute('UPDATE campaign_members SET status = ? WHERE campaign_id = ? AND user_id = ?',
+               (status, g.campaign_id, user_id))
+    db.commit()
+    db.close()
+    return redirect(url_for('campaign_edit', campaign_id=g.campaign_id))
+
+
+@app.route('/campaigns/<int:campaign_id>/members/<int:user_id>/make-owner', methods=['POST'])
+@campaign_access_required
+def campaign_member_make_owner(user_id):
+    """Owner-only: grant another member co-ownership. Owners default to
+    Dungeon Master status, matching how the very first owner is set up."""
+    if g.campaign_role != 'owner':
+        abort(403)
+    db = get_db()
+    db.execute("UPDATE campaign_members SET role = 'owner', status = 'dm' WHERE campaign_id = ? AND user_id = ?",
+               (g.campaign_id, user_id))
+    db.commit()
+    db.close()
+    return redirect(url_for('campaign_edit', campaign_id=g.campaign_id))
+
+
+@app.route('/campaigns/<int:campaign_id>/leave', methods=['POST'])
+@campaign_access_required
+def campaign_leave():
+    """Any member can leave a campaign on their own. The sole owner can't
+    leave until they've promoted someone else to Owner first -- the edit
+    page only shows this button when that's actually possible, but the
+    check is repeated here since it's the only thing that matters."""
+    db = get_db()
+    if g.campaign_role == 'owner':
+        owner_count = db.execute(
+            "SELECT COUNT(*) AS n FROM campaign_members WHERE campaign_id = ? AND role = 'owner'", (g.campaign_id,)
+        ).fetchone()['n']
+        if owner_count <= 1:
+            db.close()
+            return redirect(url_for('campaign_edit', campaign_id=g.campaign_id))
+    db.execute('DELETE FROM campaign_members WHERE campaign_id = ? AND user_id = ?', (g.campaign_id, session['user_id']))
+    db.commit()
+    db.close()
+    if session.get('last_campaign_id') == g.campaign_id:
+        session.pop('last_campaign_id', None)
+    return redirect(url_for('campaigns_list'))
+
+
+@app.route('/campaigns/<int:campaign_id>/members/<int:user_id>/remove', methods=['POST'])
+@campaign_access_required
+def campaign_member_remove(user_id):
+    if g.campaign_role != 'owner':
+        abort(403)
+    db = get_db()
+    owner_count = db.execute(
+        "SELECT COUNT(*) AS n FROM campaign_members WHERE campaign_id = ? AND role = 'owner'", (g.campaign_id,)
+    ).fetchone()['n']
+    target = db.execute('SELECT role FROM campaign_members WHERE campaign_id = ? AND user_id = ?',
+                         (g.campaign_id, user_id)).fetchone()
+    # Never remove the last owner -- that would leave the campaign with no
+    # one able to manage it.
+    if target and not (target['role'] == 'owner' and owner_count <= 1):
+        db.execute('DELETE FROM campaign_members WHERE campaign_id = ? AND user_id = ?', (g.campaign_id, user_id))
+        db.commit()
+    db.close()
+    return redirect(url_for('campaign_edit', campaign_id=g.campaign_id))
+
+
+@app.route('/campaigns/<int:campaign_id>/delete', methods=['POST'])
+@campaign_access_required
+def campaign_delete():
+    if g.campaign_role != 'owner':
+        abort(403)
+    db = get_db()
+
+    # Collect every uploaded file this campaign owns before touching any
+    # rows (once the rows are gone we could no longer find the files). The
+    # explicit deletes below are kept even though Postgres enforces the same
+    # ON DELETE CASCADE constraints -- belt and braces.
+    avatar_paths = [r['avatar_path'] for r in db.execute(
+        'SELECT avatar_path FROM characters WHERE campaign_id = ? AND avatar_path IS NOT NULL', (g.campaign_id,)
+    )]
+    avatar_paths += [r['avatar_path'] for r in db.execute(
+        'SELECT avatar_path FROM groups WHERE campaign_id = ? AND avatar_path IS NOT NULL', (g.campaign_id,)
+    )]
+    if g.campaign['avatar_path']:
+        avatar_paths.append(g.campaign['avatar_path'])
+    sheet_paths = [r['image_path'] for r in db.execute('''
+        SELECT cs.image_path FROM character_sheets cs
+        JOIN characters c ON cs.character_id = c.id
+        WHERE c.campaign_id = ?
+    ''', (g.campaign_id,))]
+    map_paths = [r['image_path'] for r in db.execute(
+        'SELECT image_path FROM maps WHERE campaign_id = ? AND image_path IS NOT NULL', (g.campaign_id,)
+    )]
+
+    db.execute('DELETE FROM battle_participants WHERE character_id IN (SELECT id FROM characters WHERE campaign_id = ?)', (g.campaign_id,))
+    db.execute('DELETE FROM character_sheets WHERE character_id IN (SELECT id FROM characters WHERE campaign_id = ?)', (g.campaign_id,))
+    db.execute('DELETE FROM map_drawings WHERE map_id IN (SELECT id FROM maps WHERE campaign_id = ?)', (g.campaign_id,))
+    db.execute('DELETE FROM map_pins WHERE map_id IN (SELECT id FROM maps WHERE campaign_id = ?)', (g.campaign_id,))
+    db.execute('DELETE FROM characters WHERE campaign_id = ?', (g.campaign_id,))
+    db.execute('DELETE FROM groups WHERE campaign_id = ?', (g.campaign_id,))
+    db.execute('DELETE FROM maps WHERE campaign_id = ?', (g.campaign_id,))
+    db.execute('DELETE FROM campaign_members WHERE campaign_id = ?', (g.campaign_id,))
+    db.execute('DELETE FROM campaigns WHERE id = ?', (g.campaign_id,))
+    db.commit()
+    db.close()
+
+    delete_uploads(avatar_paths + sheet_paths + map_paths)
+
+    if session.get('last_campaign_id') == g.campaign_id:
+        session.pop('last_campaign_id', None)
+
+    return redirect(url_for('campaigns_list'))
 
 
 # ---------------- CHARACTER NOTES (multi-box rich text) ----------------
@@ -35,189 +1073,455 @@ def allowed_file(filename):
 # which is treated as a single legacy block wherever notes are read back.
 
 _NOTE_ALLOWED_TAGS = {'b', 'strong', 'i', 'em', 'ul', 'li', 'br', 'div'}
-_NOTE_TAG_RE = re.compile(r'<(/?)([a-zA-Z0-9]+)[^>]*>')
 _NOTE_STRIP_TAGS_RE = re.compile(r'<[^>]+>')
 
 
 def _sanitize_note_fragment(fragment):
-    """Strip a note fragment down to a small safe-tag whitelist and drop all
-    attributes, so a hand-crafted POST can't smuggle in scripts or styles."""
-    def repl(m):
-        closing, tag = m.group(1), m.group(2).lower()
-        if tag not in _NOTE_ALLOWED_TAGS:
-            return ''
-        if tag == 'br':
-            return '<br>'
-        return f'</{tag}>' if closing else f'<{tag}>'
-    return _NOTE_TAG_RE.sub(repl, fragment or '')
+    """Reduce one note box to a tiny whitelist of formatting tags with NO attributes.
+    Uses a real HTML parser (nh3/ammonia) - the old regex let an unterminated tag such
+    as '<img src=x onerror=...' through."""
+    return nh3.clean(fragment or '', tags=_NOTE_ALLOWED_TAGS, attributes={}, strip_comments=True, link_rel=None)
+
+
+def _escape_text(text):
+    return text.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
 
 
 def sanitize_notes_payload(raw):
-    """Sanitize the notes field submitted by the note editor before storing it."""
+    """Sanitize the notes field (from the editor OR an imported file) before storing it."""
     if not raw:
         return ''
+    raw = raw.replace('\x00', '') if isinstance(raw, str) else str(raw)
     try:
         blocks = json.loads(raw)
     except (ValueError, TypeError):
-        return raw  # not JSON (shouldn't happen via the UI) - leave as-is
+        # Plain text (legacy / hand-made): store it as one escaped block, never raw.
+        return json.dumps([_escape_text(raw).replace('\n', '<br>')])
     if not isinstance(blocks, list):
         return ''
-    cleaned = [_sanitize_note_fragment(b) for b in blocks if isinstance(b, str)]
-    cleaned = [b for b in cleaned if b and b not in ('<br>', '<div><br></div>')]
+    # An entry is a plain string (visible to everyone) or {"t": html, "h": 1}
+    # (hidden from Players). Anything else is dropped.
+    cleaned = []
+    for b in blocks:
+        if isinstance(b, str):
+            fragment, hidden = _sanitize_note_fragment(b), False
+        elif isinstance(b, dict) and isinstance(b.get('t'), str):
+            fragment, hidden = _sanitize_note_fragment(b['t']), b.get('h') in (1, True)
+        else:
+            continue
+        if not fragment or fragment in ('<br>', '<div><br></div>'):
+            continue
+        cleaned.append({'t': fragment, 'h': 1} if hidden else fragment)
     return json.dumps(cleaned)
 
 
-def notes_parse_blocks(raw):
-    """Parse characters.notes into a list of trusted HTML fragments, one per
-    note box (used to prefill the note editor when editing a character)."""
+def notes_parse_entries(raw):
+    """Parse characters.notes into [{'t': trusted html, 'h': bool hidden-from-Players}, ...],
+    one per note box. Plain-string entries (and every note saved before this flag
+    existed) are visible; {"t", "h": 1} entries are hidden from Players."""
     if not raw:
         return []
     try:
         blocks = json.loads(raw)
         if isinstance(blocks, list):
-            return [b for b in blocks if isinstance(b, str) and b]
+            entries = []
+            for b in blocks:
+                if isinstance(b, str):
+                    text, hidden = b, False
+                elif isinstance(b, dict) and isinstance(b.get('t'), str):
+                    text, hidden = b['t'], b.get('h') in (1, True)
+                else:
+                    continue
+                text = _sanitize_note_fragment(text)
+                if text:
+                    entries.append({'t': text, 'h': hidden})
+            return entries
     except (ValueError, TypeError):
         pass
     # Legacy plain-text notes: escape and turn line breaks into <br> so each
     # line the user typed still shows up as its own line.
     escaped = raw.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
-    return [escaped.replace('\n', '<br>')]
+    return [{'t': escaped.replace('\n', '<br>'), 'h': False}]
 
 
-def notes_to_html(raw):
-    """Render stored notes as HTML for detail views (battle/map popups)."""
-    blocks = notes_parse_blocks(raw)
+def notes_parse_blocks(raw):
+    """All note boxes as html strings (hidden ones included -- DM/owner use only)."""
+    return [e['t'] for e in notes_parse_entries(raw)]
+
+
+def can_see_hidden_notes(character):
+    """The DM and the character's own creator see every note; other members
+    never receive a note flagged hidden. Single source of truth for the rule."""
+    return bool(g.is_dm or character['created_by'] == session.get('user_id'))
+
+
+def notes_for_viewer(raw, can_see_hidden):
+    """Raw notes value safe to send to this viewer (hidden entries removed unless allowed)."""
+    if can_see_hidden or not raw:
+        return raw
+    visible = [e['t'] for e in notes_parse_entries(raw) if not e['h']]
+    return json.dumps(visible) if visible else ''
+
+
+def notes_to_html(raw, show_hidden=False):
+    """Render stored notes as HTML for detail views. Hidden notes are left out
+    unless show_hidden is set (then they carry a visible marker)."""
+    entries = [e for e in notes_parse_entries(raw) if show_hidden or not e['h']]
+    if not entries:
+        return ''
+    return ''.join(
+        f'<div class="note-block-text note-block-hidden"><span class="note-hidden-label">Hidden from players</span>{e["t"]}</div>'
+        if e['h'] else f'<div class="note-block-text">{e["t"]}</div>'
+        for e in entries)
+
+
+def preview_lines(text):
+    """Tidy text for a card preview: keep the author's line breaks, but trim each line, collapse runs of
+    spaces and drop empty lines (a blank line would otherwise use up a clamped preview line)."""
+    lines = (re.sub(r'[ \t\f\v\u00a0]+', ' ', ln).strip() for ln in str(text or '').replace('\r\n', '\n').replace('\r', '\n').split('\n'))
+    return '\n'.join(ln for ln in lines if ln)
+
+
+def notes_plain_preview(raw, show_hidden=False):
+    """Flatten stored notes to plain text for compact card previews, keeping their line structure
+    (the card shows it with white-space: pre-line)."""
+    blocks = [e['t'] for e in notes_parse_entries(raw) if show_hidden or not e['h']]
     if not blocks:
         return ''
-    return ''.join(f'<div class="note-block-text">{b}</div>' for b in blocks)
-
-
-def notes_plain_preview(raw):
-    """Flatten stored notes to plain text for compact card previews."""
-    blocks = notes_parse_blocks(raw)
-    if not blocks:
-        return ''
-    joined = re.sub(r'<(br|/div|/li|/p)\s*/?>', ' ', ' '.join(blocks), flags=re.I)
+    joined = re.sub(r'<(br|/div|/li|/p)\s*/?>', '\n', '\n'.join(blocks), flags=re.I)
     joined = _NOTE_STRIP_TAGS_RE.sub('', joined)
     joined = joined.replace('&lt;', '<').replace('&gt;', '>').replace('&amp;', '&')
-    return re.sub(r'\s+', ' ', joined).strip()
+    return preview_lines(joined)
 
 
 app.jinja_env.filters['notes_preview'] = notes_plain_preview
+app.jinja_env.filters['preview_lines'] = preview_lines
 
 
-def optimize_image_if_needed(full_path, max_bytes=OPTIMIZE_THRESHOLD_BYTES, max_dimension=OPTIMIZE_MAX_DIMENSION):
-    """Downscale and recompress an image in place if it's over max_bytes.
-    Never raises: a failure here just leaves the original upload as-is."""
+# ---------------- UPLOADS ----------------
+# Every image goes through images.process_image (validate + re-encode) and is stored
+# through the storage layer (local disk in development, Supabase Storage in the cloud).
+# The database keeps the same relative keys as always (e.g. 'avatars/<uuid>.png').
+
+_DIRECT_KEY_RE = re.compile(r'^tmp/(\d+)/([0-9a-f]{32})$')
+_UPLOAD_KEY_RE = re.compile(r'^(avatars|sheets|maps)/[0-9A-Za-z_\-]{1,80}\.(png|jpe?g|gif|webp)$')
+DIRECT_INLINE_LIMIT = 3_400_000      # bytes of files a form may carry itself (Vercel body cap is 4.5 MB)
+UPLOAD_PURPOSES = {                  # purpose -> (max bytes, allowed content types)
+    'avatar': (images.KIND_MAX_BYTES['avatars'], images.ALLOWED_CONTENT_TYPES),
+    'sheet': (images.KIND_MAX_BYTES['sheets'], images.ALLOWED_CONTENT_TYPES),
+    'map': (images.KIND_MAX_BYTES['maps'], images.ALLOWED_CONTENT_TYPES),
+    'import': (importer.MAX_ZIP_BYTES, {'application/zip', 'application/x-zip-compressed', 'application/octet-stream'}),
+}
+
+
+class Stored:
+    def __init__(self, path, width, height):
+        self.path, self.width, self.height = path, width, height
+
+
+def _direct_key_ok(key):
+    m = _DIRECT_KEY_RE.match(key or '')
+    return bool(m) and int(m.group(1)) == session.get('user_id')
+
+
+def _read_upload_source(file_storage=None, direct_key=None):
+    """Bytes of an upload that either came with the form or was staged by the browser
+    straight into storage.  Returns (data, temp_key_to_delete)."""
+    if direct_key:
+        if not _direct_key_ok(direct_key):
+            return None, None
+        return get_storage().get(TEMP, direct_key), direct_key
+    if not file_storage or not file_storage.filename:
+        return None, None
+    return file_storage.read(), None
+
+
+def _store_image(data, subfolder, cap_dimension=None):
+    """Validate + store; returns Stored or None when the file is not an acceptable image."""
     try:
-        if os.path.getsize(full_path) <= max_bytes:
-            return
-        img = Image.open(full_path)
-        fmt = img.format
-
-        if max(img.size) > max_dimension:
-            img.thumbnail((max_dimension, max_dimension), Image.LANCZOS)
-
-        if fmt == 'JPEG':
-            img = img.convert('RGB')
-            quality = 85
-            while True:
-                img.save(full_path, format='JPEG', quality=quality, optimize=True)
-                if os.path.getsize(full_path) <= max_bytes or quality <= 40:
-                    break
-                quality -= 10
-        elif fmt == 'WEBP':
-            quality = 85
-            while True:
-                img.save(full_path, format='WEBP', quality=quality)
-                if os.path.getsize(full_path) <= max_bytes or quality <= 40:
-                    break
-                quality -= 10
-        elif fmt == 'PNG':
-            img.save(full_path, format='PNG', optimize=True)
-            if os.path.getsize(full_path) > max_bytes:
-                # Drastic fallback: reduce to a 256-color adaptive palette
-                palette_img = img.convert('RGBA').convert('P', palette=Image.ADAPTIVE, colors=256)
-                palette_img.save(full_path, format='PNG', optimize=True)
-        else:
-            img.save(full_path, format=fmt)
-    except Exception:
-        pass
-
-
-def enforce_map_image_max_dimension(full_path, max_dimension=OPTIMIZE_MAX_DIMENSION):
-    """Map background images are always capped at max_dimension on their
-    longest edge, regardless of file size (unlike the generic byte-size
-    optimizer above). Returns the resulting (width, height)."""
-    with Image.open(full_path) as img:
-        width, height = img.size
-        if max(width, height) <= max_dimension:
-            return width, height
-        fmt = img.format or 'PNG'
-        img_copy = img.copy()
-        img_copy.thumbnail((max_dimension, max_dimension), Image.LANCZOS)
-        if fmt == 'JPEG':
-            img_copy = img_copy.convert('RGB')
-            img_copy.save(full_path, format='JPEG', quality=90, optimize=True)
-        else:
-            img_copy.save(full_path, format=fmt)
-        return img_copy.size
-
-
-def save_upload(file_storage, subfolder):
-    if not file_storage or file_storage.filename == '':
+        p = images.process_image(data, subfolder, cap_dimension)
+    except images.ImageError:
         return None
-    if not allowed_file(file_storage.filename):
-        return None
-    ext = secure_filename(file_storage.filename).rsplit('.', 1)[1].lower()
-    fname = f"{uuid.uuid4().hex}.{ext}"
-    folder = os.path.join(UPLOAD_DIR, subfolder)
-    os.makedirs(folder, exist_ok=True)
-    full_path = os.path.join(folder, fname)
-    file_storage.save(full_path)
-    optimize_image_if_needed(full_path)
-    return f"{subfolder}/{fname}"
+    key = f"{subfolder}/{uuid.uuid4().hex}.{p.ext}"
+    get_storage().put(UPLOADS, key, p.data, p.content_type)
+    return Stored(key, p.width, p.height)
+
+
+def store_upload(field, subfolder, cap_dimension=None):
+    """One image from form field `field` (a normal file part, or `<field>__key` when the
+    browser uploaded it directly to storage)."""
+    data, temp = _read_upload_source(request.files.get(field), request.form.get(field + '__key'))
+    try:
+        return _store_image(data, subfolder, cap_dimension) if data else None
+    finally:
+        if temp:
+            get_storage().delete(TEMP, temp)
+
+
+def store_uploads(field, subfolder):
+    """Every image submitted under `field` (multi-file input), in order."""
+    sources = [(f, None) for f in request.files.getlist(field) if f and f.filename]
+    sources += [(None, k) for k in request.form.getlist(field + '__key')]
+    out = []
+    for f, key in sources:
+        data, temp = _read_upload_source(f, key)
+        try:
+            if data:
+                stored = _store_image(data, subfolder)
+                if stored:
+                    out.append(stored)
+        finally:
+            if temp:
+                get_storage().delete(TEMP, temp)
+    return out
+
+
+def save_upload_field(field, subfolder):
+    stored = store_upload(field, subfolder)
+    return stored.path if stored else None
 
 
 def delete_upload(rel_path):
-    if not rel_path:
-        return
-    full = os.path.join(UPLOAD_DIR, rel_path)
-    if os.path.exists(full):
+    if rel_path:
         try:
-            os.remove(full)
-        except OSError:
+            get_storage().delete(UPLOADS, rel_path)
+        except StorageError:
+            pass                       # an orphaned file is better than a failed delete
+
+
+def delete_uploads(paths):
+    paths = [p for p in paths if p]
+    if paths:
+        try:
+            get_storage().delete_many(UPLOADS, paths)
+        except StorageError:
             pass
+
+
+def _generate_blank_canvas(width, height):
+    """Create a plain white PNG for maps without a background image; returns its key."""
+    p = images.blank_canvas(width, height)
+    key = f"maps/{uuid.uuid4().hex}.png"
+    get_storage().put(UPLOADS, key, p.data, p.content_type)
+    return key
 
 
 @app.route('/uploads/<path:filename>')
 def uploaded_file(filename):
-    return send_from_directory(UPLOAD_DIR, filename)
+    """Serve a stored image.  Login required (images are no longer world-readable);
+    keys are random, immutable, so browsers may cache them forever."""
+    m = _UPLOAD_KEY_RE.match(filename)
+    if not m:
+        abort(404)
+    data = get_storage().get(UPLOADS, filename)
+    if data is None:
+        abort(404)
+    resp = Response(data, mimetype=images.EXT_TO_CONTENT_TYPE[m.group(2).lower()])
+    resp.headers['Cache-Control'] = 'private, max-age=31536000, immutable'
+    resp.headers['X-Content-Type-Options'] = 'nosniff'
+    return resp
+
+
+@app.route('/uploads/sign', methods=['POST'])
+def upload_sign():
+    """Hand the browser a one-off URL to upload a large file straight to storage
+    (bypassing the app server's request-size limit).  The server chooses the object
+    key, so the browser can only ever write to its own private staging area."""
+    data = request.get_json(silent=True) or {}
+    purpose = data.get('purpose')
+    if purpose not in UPLOAD_PURPOSES:
+        return jsonify({'error': 'unknown upload type'}), 400
+    max_bytes, allowed_types = UPLOAD_PURPOSES[purpose]
+    try:
+        size = int(data.get('size', 0))
+    except (TypeError, ValueError):
+        return jsonify({'error': 'invalid size'}), 400
+    if size <= 0:
+        return jsonify({'error': 'empty file'}), 400
+    if size > max_bytes:
+        return jsonify({'error': 'file too large (limit %d MB)' % (max_bytes // (1024 * 1024))}), 413
+    if (data.get('content_type') or 'application/octet-stream') not in allowed_types:
+        return jsonify({'error': 'unsupported file type'}), 415
+    key = f"tmp/{session['user_id']}/{uuid.uuid4().hex}"
+    target = get_storage().create_upload_target(TEMP, key, data.get('content_type'), max_bytes)
+    return jsonify({'key': key, 'upload': target})
+
+
+@app.route('/_direct-upload/<token>', methods=['PUT'])
+def local_direct_upload(token):
+    """Same-origin stand-in for a storage signed-upload URL (local backend only)."""
+    st = get_storage()
+    info = st.read_upload_token(token) if hasattr(st, 'read_upload_token') else None
+    if not info:
+        abort(404)
+    request.max_content_length = int(info['max']) + 1        # this route's own cap, not the app-wide form cap
+    body = request.get_data(cache=False)
+    if len(body) > int(info['max']):
+        abort(413)
+    st.put(info['b'], info['k'], body)
+    return jsonify({'ok': True})
+
+
+@app.route('/_download/<token>')
+def local_download(token):
+    st = get_storage()
+    info = st.read_download_token(token) if hasattr(st, 'read_download_token') else None
+    data = st.get(info['b'], info['k']) if info else None
+    if data is None:
+        abort(404)
+    resp = Response(data, mimetype='application/zip')
+    resp.headers['Content-Disposition'] = 'attachment; filename="%s"' % (info.get('n') or 'download.zip')
+    resp.headers['Cache-Control'] = 'no-store'
+    return resp
+
+
+def _csp():
+    connect = ["'self'"] + realtime.csp_origins()
+    supa = os.environ.get('SUPABASE_URL', '')
+    if supa and os.environ.get('STORAGE_BACKEND', 'supabase') == 'supabase':
+        p = urlparse(supa)
+        if p.scheme and p.netloc:
+            connect.append('%s://%s' % (p.scheme, p.netloc))      # browsers upload big files straight to storage
+    return '; '.join([
+        "default-src 'self'",
+        "img-src 'self' data: blob:",
+        "media-src 'self' data: blob:",
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+        "font-src 'self' data: https://fonts.gstatic.com",
+        "script-src 'self' 'unsafe-inline'",
+        "connect-src " + ' '.join(connect),
+        "worker-src 'self' blob:",
+        "object-src 'none'",
+        "base-uri 'self'",
+        "form-action 'self'",
+        "frame-ancestors 'none'",
+    ])
+
+
+_static_hashes = {}
+
+
+def _static_version(filename):
+    """Short content hash of a static file.  Appended as ?v= so a deploy that changes a script
+    or stylesheet can never be masked by an older copy cached in the browser or a CDN --
+    content-based (not mtime) because a serverless deploy may stamp every file identically."""
+    path = safe_join(app.static_folder, filename)
+    try:
+        st = os.stat(path)
+    except (OSError, TypeError):
+        return None
+    key = (st.st_mtime_ns, st.st_size)
+    hit = _static_hashes.get(filename)
+    if hit and hit[0] == key:
+        return hit[1]
+    with open(path, 'rb') as f:
+        digest = hashlib.md5(f.read(), usedforsecurity=False).hexdigest()[:10]
+    _static_hashes[filename] = (key, digest)
+    return digest
+
+
+@app.url_defaults
+def _version_static_urls(endpoint, values):
+    if endpoint == 'static' and 'v' not in values and values.get('filename'):
+        v = _static_version(values['filename'])
+        if v:
+            values['v'] = v
+
+
+@app.after_request
+def realtime_ping(resp):
+    """After any successful change inside a campaign, tell open pages to refresh (see realtime.py).  Done in one place,
+    not per route, so a new route cannot forget it.  Runs after the response has gone out, so it never slows a request."""
+    campaign_id = getattr(g, 'campaign_id', None)
+    if (campaign_id is not None and request.method in ('POST', 'PUT', 'PATCH', 'DELETE') and resp.status_code < 400
+            and realtime.config()):
+        scope, secret = realtime.scope_for(request.path), app.secret_key
+        resp.call_on_close(lambda: realtime.publish(campaign_id, scope, secret))
+    return resp
+
+
+@app.after_request
+def security_headers(resp):
+    h = resp.headers
+    h.setdefault('X-Content-Type-Options', 'nosniff')
+    h.setdefault('X-Frame-Options', 'DENY')
+    h.setdefault('Referrer-Policy', 'same-origin')
+    h.setdefault('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()')
+    h.setdefault('Cross-Origin-Opener-Policy', 'same-origin')
+    if resp.mimetype in ('text/html', 'application/json'):
+        h.setdefault('Content-Security-Policy', _csp())
+        h.setdefault('Cache-Control', 'no-store')                  # logged-in pages never linger in caches / back button
+    if _SECURE_COOKIES:
+        h.setdefault('Strict-Transport-Security', 'max-age=31536000; includeSubDomains')
+    return resp
+
+
+# Malformed input (text where a number belongs, absurd sizes, wrong JSON shape) is the
+# CLIENT's mistake: answer 400, never a 500.  Details go to the log, not to the user.
+@app.errorhandler(ValueError)
+@app.errorhandler(TypeError)
+@app.errorhandler(AttributeError)
+@app.errorhandler(KeyError)
+@app.errorhandler(pgerr.DataError)
+def bad_input(exc):
+    app.logger.warning('rejected malformed input on %s %s: %s: %s', request.method, request.path, type(exc).__name__, exc)
+    return _reject_request('The submitted data was not valid.', 400)
+
+
+@app.errorhandler(StorageError)
+def storage_unavailable(exc):
+    app.logger.error('storage error: %s', exc)
+    if request.is_json or '/api/' in request.path or request.path.startswith('/uploads/sign'):
+        return jsonify({'error': 'file storage is temporarily unavailable'}), 503
+    return Response('File storage is temporarily unavailable. Please try again in a moment.', status=503,
+                    mimetype='text/plain')
 
 
 @app.route('/')
 def index():
-    return redirect(url_for('characters_list'))
+    db = get_db()
+    last_id = session.get('last_campaign_id')
+    if last_id and db.execute(
+        'SELECT 1 FROM campaign_members WHERE campaign_id = ? AND user_id = ?', (last_id, session['user_id'])
+    ).fetchone():
+        db.close()
+        return redirect(url_for('characters_list', campaign_id=last_id))
+    campaigns = db.execute(
+        'SELECT c.id FROM campaigns c JOIN campaign_members cm ON cm.campaign_id = c.id WHERE cm.user_id = ?',
+        (session['user_id'],)
+    ).fetchall()
+    db.close()
+    if len(campaigns) == 1:
+        return redirect(url_for('characters_list', campaign_id=campaigns[0]['id']))
+    # Zero campaigns, or more than one with no remembered choice: let the
+    # person pick (or create their first one) on the campaigns list.
+    return redirect(url_for('campaigns_list'))
 
 
 # ---------------- CHARACTERS ----------------
 
-@app.route('/characters')
+@app.route('/campaigns/<int:campaign_id>/characters')
+@campaign_access_required
 def characters_list():
     db = get_db()
     characters = db.execute('''
-        SELECT c.*, g.name AS group_name, g.color AS group_color
+        SELECT c.*, g.name AS group_name, g.color AS group_color, mk.username AS made_by
         FROM characters c
         LEFT JOIN groups g ON c.group_id = g.id
-        WHERE c.is_temp_familiar = 0
-        ORDER BY c.name COLLATE NOCASE ASC
-    ''').fetchall()
-    groups = db.execute('SELECT * FROM groups ORDER BY name COLLATE NOCASE ASC').fetchall()
+        LEFT JOIN users mk ON mk.id = c.created_by
+        WHERE c.is_temp_familiar = 0 AND c.campaign_id = ?
+        ORDER BY lower(c.name) ASC
+    ''', (g.campaign_id,)).fetchall()
+    groups = db.execute('SELECT * FROM groups WHERE campaign_id = ? ORDER BY lower(name) ASC', (g.campaign_id,)).fetchall()
+    by_char = _factions_by_character(db, g.campaign_id)
+    characters = [dict(c, factions=by_char.get(c['id'], [])) for c in characters]
     db.close()
-    return render_template('characters_list.html', characters=characters, groups=groups)
+    return render_template('characters_list.html', characters=characters, groups=groups,
+                           deletable={c['id'] for c in characters if can_delete(c['created_by'])})
 
 
-@app.route('/characters/new', methods=['GET', 'POST'])
+@app.route('/campaigns/<int:campaign_id>/characters/new', methods=['GET', 'POST'])
+@campaign_access_required
 def character_new():
     db = get_db()
     if request.method == 'POST':
@@ -226,27 +1530,164 @@ def character_new():
         if request.form.get('from_battle') == '1':
             return redirect(url_for('battle_view', added=new_id))
         return redirect(url_for('characters_list'))
-    groups = db.execute('SELECT * FROM groups ORDER BY name COLLATE NOCASE ASC').fetchall()
+    groups = db.execute('SELECT * FROM groups WHERE campaign_id = ? ORDER BY lower(name) ASC', (g.campaign_id,)).fetchall()
     db.close()
     from_battle = request.args.get('from') == 'battle'
-    return render_template('character_form.html', character=None, sheets=[], groups=groups, from_battle=from_battle, notes_blocks=[''])
+    return render_template('character_form.html', character=None, sheets=[], groups=groups, from_battle=from_battle, notes_entries=[{'t': '', 'h': False}])
 
 
-@app.route('/characters/<int:char_id>/edit', methods=['GET', 'POST'])
+@app.route('/campaigns/<int:campaign_id>/characters/<int:char_id>')
+@campaign_access_required
+def character_detail(char_id):
+    db = get_db()
+    character = db.execute('''
+        SELECT c.*, g.name AS group_name, g.color AS group_color, mk.username AS made_by
+        FROM characters c LEFT JOIN groups g ON c.group_id = g.id
+        LEFT JOIN users mk ON mk.id = c.created_by
+        WHERE c.id = ? AND c.campaign_id = ?
+    ''', (char_id, g.campaign_id)).fetchone()
+    if character is None:
+        db.close()
+        return redirect(url_for('characters_list'))
+    # A Player can open an NPC's dossier for its notes only: stats and sheet
+    # images stay withheld (sheets are pictures of the stat block), and the
+    # template gets neither -- it renders blurred placeholders instead.
+    stats_hidden = bool(character['is_npc']) and not g.is_dm
+    sheets = [] if stats_hidden else db.execute(
+        'SELECT * FROM character_sheets WHERE character_id = ? ORDER BY sort_order', (char_id,)).fetchall()
+    factions = _factions_by_character(db, g.campaign_id).get(char_id, [])
+    db.close()
+    can_edit = g.is_dm or character['created_by'] == session['user_id']
+    return render_template('character_detail.html', character=character, sheets=sheets, factions=factions,
+                            notes_html=notes_to_html(character['notes'], show_hidden=can_see_hidden_notes(character)), can_edit=can_edit,
+                            can_delete=can_delete(character['created_by']), stats_hidden=stats_hidden,
+                            sheet=None if stats_hidden else dnd5e.derive(character))
+
+
+@app.route('/campaigns/<int:campaign_id>/characters/<int:char_id>/edit', methods=['GET', 'POST'])
+@campaign_access_required
 def character_edit(char_id):
     db = get_db()
+    owner_row = db.execute('SELECT created_by FROM characters WHERE id = ? AND campaign_id = ?',
+                            (char_id, g.campaign_id)).fetchone()
+    if owner_row is None:
+        db.close()
+        return redirect(url_for('characters_list'))
+    # A Player can only edit a character they personally added; the DM can
+    # edit anyone's.
+    if not g.is_dm and owner_row['created_by'] != session['user_id']:
+        db.close()
+        abort(403)
     if request.method == 'POST':
         _save_character(db, char_id)
         db.close()
         return redirect(url_for('characters_list'))
-    character = db.execute('SELECT * FROM characters WHERE id = ?', (char_id,)).fetchone()
+    character = db.execute('SELECT * FROM characters WHERE id = ? AND campaign_id = ?', (char_id, g.campaign_id)).fetchone()
     sheets = db.execute('SELECT * FROM character_sheets WHERE character_id = ? ORDER BY sort_order', (char_id,)).fetchall()
-    groups = db.execute('SELECT * FROM groups ORDER BY name COLLATE NOCASE ASC').fetchall()
+    groups = db.execute('SELECT * FROM groups WHERE campaign_id = ? ORDER BY lower(name) ASC', (g.campaign_id,)).fetchall()
+    faction_ids = [f['id'] for f in _factions_by_character(db, g.campaign_id).get(char_id, [])]
     db.close()
     if character is None:
         return redirect(url_for('characters_list'))
-    notes_blocks = notes_parse_blocks(character['notes']) or ['']
-    return render_template('character_form.html', character=character, sheets=sheets, groups=groups, from_battle=False, notes_blocks=notes_blocks)
+    notes_entries = notes_parse_entries(character['notes']) or [{'t': '', 'h': False}]
+    return render_template('character_form.html', character=character, sheets=sheets, groups=groups, from_battle=False, notes_entries=notes_entries,
+                           can_delete_sheets=can_delete(owner_row['created_by']), character_faction_ids=faction_ids,
+                           character_save_prof=dnd5e.clean_save_prof(character['save_prof']),
+                           character_skill_prof=dnd5e.clean_skill_prof(character['skill_prof']))
+
+
+# Character classes (DL-43).  Optional on a character.  The text is the hover guide in the picker.
+CHARACTER_CLASSES = [
+    ('artificer', 'Artificer', 'An inventor who infuses magic into items and constructs.'),
+    ('barbarian', 'Barbarian', 'A fierce warrior who enters a damaging battle rage.'),
+    ('bard', 'Bard', 'A performer who weaves magic through art, music, and speech.'),
+    ('cleric', 'Cleric', 'A holy servant who channels divine power from a deity.'),
+    ('druid', 'Druid', 'A guardian of nature who wields primal magic and wild shapes.'),
+    ('fighter', 'Fighter', 'A master of martial combat and weapon mastery.'),
+    ('monk', 'Monk', 'A disciplined martial artist who harnesses inner ki energy.'),
+    ('paladin', 'Paladin', 'A holy knight bound by an oath and divine smites.'),
+    ('ranger', 'Ranger', 'A wilderness tracker blending combat and nature spells.'),
+    ('rogue', 'Rogue', 'A stealthy expert in traps, sneak attacks, and trickery.'),
+    ('sorcerer', 'Sorcerer', 'A spellcaster born with innate magical bloodlines.'),
+    ('warlock', 'Warlock', 'A seeker of secrets who makes a pact with an otherworldly being.'),
+    ('wizard', 'Wizard', 'A scholar who masters arcane magic through intense study.'),
+]
+CLASS_KEYS = [k for k, _l, _d in CHARACTER_CLASSES]
+app.jinja_env.globals['character_classes'] = [{'key': k, 'label': l, 'desc': d} for k, l, d in CHARACTER_CLASSES]
+@app.context_processor
+def _realtime_settings():
+    cid = getattr(g, 'campaign_id', None)
+    return {'realtime_settings': realtime.browser_settings(app.secret_key, cid) if cid is not None else None}
+
+
+app.jinja_env.globals['class_labels'] = {k: l for k, l, _d in CHARACTER_CLASSES}
+
+
+app.jinja_env.globals['sheet_abilities'] = dnd5e.ABILITIES
+app.jinja_env.globals['sheet_skills'] = [{'key': k, 'label': l, 'ability': dnd5e.ABILITY_SHORT[a]} for k, l, a in dnd5e.SKILLS]
+
+
+def _character_sheet_html(character):
+    """The derived-stats block (modifiers, saves, skills ...) as HTML, rendered once for the details page and both popups."""
+    return render_template('_character_sheet.html', d=dnd5e.derive(character))
+
+
+def _clean_class(raw):
+    """A known class key, or None (a class is optional)."""
+    raw = (raw or '').strip().lower() if isinstance(raw, str) else ''
+    return raw if raw in CLASS_KEYS else None
+
+
+def _faction_ids_from_form(db, form):
+    """Faction ids ticked on the character form (the old single `group_id` field still works), campaign-checked."""
+    ids = []
+    for raw in form.getlist('group_ids') or form.getlist('group_id'):
+        gid = _campaign_faction_id(db, raw)
+        if gid is not None and gid not in ids:
+            ids.append(gid)
+    return ids
+
+
+def _set_character_factions(db, char_id, ids):
+    """Replace a character's factions with `ids` and keep the MAIN faction (characters.group_id) one of them:
+    the current main faction stays main while it is still ticked, otherwise the first ticked one takes over."""
+    row = db.execute('SELECT group_id FROM characters WHERE id = ?', (char_id,)).fetchone()
+    main = row['group_id'] if row and row['group_id'] in ids else (ids[0] if ids else None)
+    db.execute('DELETE FROM character_groups WHERE character_id = ?', (char_id,))
+    for pos, gid in enumerate(([main] + [i for i in ids if i != main]) if main is not None else []):
+        db.execute('INSERT INTO character_groups (character_id, group_id, position) VALUES (?, ?, ?) RETURNING character_id', (char_id, gid, pos))
+    db.execute('UPDATE characters SET group_id = ? WHERE id = ?', (main, char_id))
+
+
+def _add_character_to_faction(db, char_id, group_id):
+    """One more faction for a character; their other factions are left alone."""
+    if db.execute('SELECT 1 FROM character_groups WHERE character_id = ? AND group_id = ?', (char_id, group_id)).fetchone():
+        return
+    pos = db.execute('SELECT COALESCE(MAX(position), -1) + 1 AS p FROM character_groups WHERE character_id = ?', (char_id,)).fetchone()['p']
+    db.execute('INSERT INTO character_groups (character_id, group_id, position) VALUES (?, ?, ?) RETURNING character_id', (char_id, group_id, pos))
+    db.execute('UPDATE characters SET group_id = ? WHERE id = ? AND group_id IS NULL', (group_id, char_id))
+
+
+def _resync_main_faction(db, char_id):
+    """After a membership disappeared: if the main faction is no longer one of them, fall back to the next, or none."""
+    row = db.execute('SELECT group_id FROM characters WHERE id = ?', (char_id,)).fetchone()
+    if row and row['group_id'] is not None and db.execute(
+            'SELECT 1 FROM character_groups WHERE character_id = ? AND group_id = ?', (char_id, row['group_id'])).fetchone():
+        return
+    nxt = db.execute('SELECT group_id FROM character_groups WHERE character_id = ? ORDER BY position, group_id LIMIT 1', (char_id,)).fetchone()
+    db.execute('UPDATE characters SET group_id = ? WHERE id = ?', (nxt['group_id'] if nxt else None, char_id))
+
+
+def _factions_by_character(db, campaign_id):
+    """{character id: [{'id', 'name', 'color'}, ...]} for the whole campaign, main faction first."""
+    out = {}
+    for r in db.execute('''
+        SELECT cg.character_id, gr.id, gr.name, gr.color
+        FROM character_groups cg JOIN groups gr ON gr.id = cg.group_id
+        WHERE gr.campaign_id = ? ORDER BY cg.character_id, cg.position, lower(gr.name)
+    ''', (campaign_id,)).fetchall():
+        out.setdefault(r['character_id'], []).append({'id': r['id'], 'name': r['name'], 'color': r['color']})
+    return out
 
 
 def _save_character(db, char_id):
@@ -263,20 +1704,26 @@ def _save_character(db, char_id):
     cha_score = int(form.get('cha_score') or 10)
     armor_class = int(form.get('armor_class') or 10)
     notes = sanitize_notes_payload(form.get('notes', ''))
-    group_id = form.get('group_id') or None
+    faction_ids = _faction_ids_from_form(db, form)
+    group_id = faction_ids[0] if faction_ids else None
+    class_key = _clean_class(form.get('class_key'))
+    speed = dnd5e.clean_speed(form.get('speed'))
+    skill_prof = json.dumps(dnd5e.clean_skill_prof({k: form.get('skill_' + k) for k in dnd5e.SKILL_KEYS}))
+    save_prof = json.dumps(dnd5e.clean_save_prof([a for a in dnd5e.ABILITY_KEYS if form.get('save_' + a) == 'on']))
 
-    avatar_file = request.files.get('avatar')
-    avatar_path = save_upload(avatar_file, 'avatars')
+    avatar_path = save_upload_field('avatar', 'avatars')
     remove_avatar = form.get('remove_avatar') == '1'
 
     if char_id is None:
         cur = db.execute('''
             INSERT INTO characters
             (name, is_npc, level, max_hp, str_score, dex_score, con_score, int_score,
-             wis_score, cha_score, armor_class, avatar_path, notes, group_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             wis_score, cha_score, armor_class, avatar_path, notes, group_id, class_key, campaign_id, created_by,
+             speed, skill_prof, save_prof)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ''', (name, is_npc, level, max_hp, str_score, dex_score, con_score, int_score,
-              wis_score, cha_score, armor_class, avatar_path, notes, group_id))
+              wis_score, cha_score, armor_class, avatar_path, notes, group_id, class_key, g.campaign_id, session['user_id'],
+              speed, skill_prof, save_prof))
         char_id = cur.lastrowid
     else:
         if avatar_path:
@@ -291,43 +1738,54 @@ def _save_character(db, char_id):
             db.execute('UPDATE characters SET avatar_path = NULL WHERE id = ?', (char_id,))
         db.execute('''
             UPDATE characters SET name=?, is_npc=?, level=?, max_hp=?, str_score=?, dex_score=?,
-                con_score=?, int_score=?, wis_score=?, cha_score=?, armor_class=?, notes=?, group_id=?
+                con_score=?, int_score=?, wis_score=?, cha_score=?, armor_class=?, notes=?, class_key=?,
+                speed=?, skill_prof=?, save_prof=?
             WHERE id=?
         ''', (name, is_npc, level, max_hp, str_score, dex_score, con_score, int_score,
-              wis_score, cha_score, armor_class, notes, group_id, char_id))
+              wis_score, cha_score, armor_class, notes, class_key, speed, skill_prof, save_prof, char_id))
+
+    _set_character_factions(db, char_id, faction_ids)
 
     # multiple sheet images
-    sheet_files = request.files.getlist('sheets')
     max_order = db.execute('SELECT COALESCE(MAX(sort_order), -1) AS m FROM character_sheets WHERE character_id = ?', (char_id,)).fetchone()['m']
-    for i, sf in enumerate(sheet_files):
-        path = save_upload(sf, 'sheets')
-        if path:
-            max_order += 1
-            db.execute('INSERT INTO character_sheets (character_id, image_path, sort_order) VALUES (?, ?, ?)',
-                       (char_id, path, max_order))
+    for stored in store_uploads('sheets', 'sheets'):
+        max_order += 1
+        db.execute('INSERT INTO character_sheets (character_id, image_path, sort_order) VALUES (?, ?, ?)',
+                   (char_id, stored.path, max_order))
 
     db.commit()
     return char_id
 
 
-@app.route('/characters/<int:char_id>/delete', methods=['POST'])
+@app.route('/campaigns/<int:campaign_id>/characters/<int:char_id>/delete', methods=['POST'])
+@campaign_access_required
 def character_delete(char_id):
     db = get_db()
-    char = db.execute('SELECT avatar_path FROM characters WHERE id = ?', (char_id,)).fetchone()
+    char = db.execute('SELECT avatar_path, created_by FROM characters WHERE id = ? AND campaign_id = ?',
+                       (char_id, g.campaign_id)).fetchone()
+    if char and not can_delete(char['created_by']):
+        db.close()
+        abort(403)
     sheets = db.execute('SELECT image_path FROM character_sheets WHERE character_id = ?', (char_id,)).fetchall()
     if char:
         delete_upload(char['avatar_path'])
-    for s in sheets:
-        delete_upload(s['image_path'])
-    db.execute('DELETE FROM characters WHERE id = ?', (char_id,))
-    db.commit()
+        for s in sheets:
+            delete_upload(s['image_path'])
+        db.execute('DELETE FROM characters WHERE id = ? AND campaign_id = ?', (char_id, g.campaign_id))
+        db.commit()
     db.close()
     return redirect(url_for('characters_list'))
 
 
-@app.route('/characters/<int:char_id>/sheets/<int:sheet_id>/delete', methods=['POST'])
+@app.route('/campaigns/<int:campaign_id>/characters/<int:char_id>/sheets/<int:sheet_id>/delete', methods=['POST'])
+@campaign_access_required
 def sheet_delete(char_id, sheet_id):
     db = get_db()
+    owner_row = db.execute('SELECT created_by FROM characters WHERE id = ? AND campaign_id = ?',
+                            (char_id, g.campaign_id)).fetchone()
+    if owner_row and not can_delete(owner_row['created_by']):
+        db.close()
+        abort(403)
     sheet = db.execute('SELECT image_path FROM character_sheets WHERE id = ?', (sheet_id,)).fetchone()
     if sheet:
         delete_upload(sheet['image_path'])
@@ -337,56 +1795,129 @@ def sheet_delete(char_id, sheet_id):
     return redirect(url_for('character_edit', char_id=char_id))
 
 
-# ---------------- GROUPS ----------------
+# ---------------- FACTIONS ----------------
 
-@app.route('/groups')
-def groups_list():
+@app.route('/campaigns/<int:campaign_id>/factions')
+@campaign_access_required
+def factions_list():
     db = get_db()
     groups = db.execute('''
-        SELECT g.*, (SELECT COUNT(*) FROM characters c WHERE c.group_id = g.id) AS member_count
-        FROM groups g ORDER BY g.name COLLATE NOCASE ASC
-    ''').fetchall()
+        SELECT g.*, (SELECT COUNT(*) FROM character_groups cg JOIN characters c ON c.id = cg.character_id WHERE cg.group_id = g.id AND c.is_temp_familiar = 0) AS member_count, mk.username AS made_by
+        FROM groups g LEFT JOIN users mk ON mk.id = g.created_by
+        WHERE g.campaign_id = ? ORDER BY lower(g.name) ASC
+    ''', (g.campaign_id,)).fetchall()
     db.close()
-    return render_template('groups_list.html', groups=groups)
+    return render_template('groups_list.html', groups=groups,
+                           deletable={x['id'] for x in groups if can_delete(x['created_by'])})
 
 
-@app.route('/groups/new', methods=['GET', 'POST'])
-def group_new():
+@app.route('/campaigns/<int:campaign_id>/factions/new', methods=['GET', 'POST'])
+@campaign_access_required
+@dm_required
+def faction_new():
     db = get_db()
     if request.method == 'POST':
-        _save_group(db, None)
+        _save_faction(db, None)
         db.close()
-        return redirect(url_for('groups_list'))
+        return redirect(url_for('factions_list'))
+    candidates = _faction_candidates(db)
     db.close()
-    return render_template('group_form.html', group=None)
+    return render_template('group_form.html', group=None, candidates=candidates)
 
 
-@app.route('/groups/<int:group_id>/edit', methods=['GET', 'POST'])
-def group_edit(group_id):
+@app.route('/campaigns/<int:campaign_id>/factions/<int:group_id>')
+@campaign_access_required
+def faction_detail(group_id):
+    """Read-only 'Details' view of a faction: who is in it. Editing (DM only) is reached from here.
+    Shows the same name/avatar/level a member can already see on the roster -- no stats."""
     db = get_db()
-    if request.method == 'POST':
-        _save_group(db, group_id)
-        db.close()
-        return redirect(url_for('groups_list'))
-    group = db.execute('SELECT * FROM groups WHERE id = ?', (group_id,)).fetchone()
-    db.close()
+    group = db.execute('''SELECT g.*, mk.username AS made_by FROM groups g LEFT JOIN users mk ON mk.id = g.created_by
+                          WHERE g.id = ? AND g.campaign_id = ?''', (group_id, g.campaign_id)).fetchone()
     if group is None:
-        return redirect(url_for('groups_list'))
-    return render_template('group_form.html', group=group)
+        db.close()
+        return redirect(url_for('factions_list'))
+    members = db.execute('''
+        SELECT c.id, c.name, c.avatar_path, c.is_npc, c.level, c.class_key
+        FROM characters c JOIN character_groups cg ON cg.character_id = c.id
+        WHERE cg.group_id = ? AND c.campaign_id = ? AND c.is_temp_familiar = 0
+        ORDER BY lower(c.name) ASC
+    ''', (group_id, g.campaign_id)).fetchall()
+    db.close()
+    return render_template('group_detail.html', group=group, members=members)
 
 
-def _save_group(db, group_id):
+@app.route('/campaigns/<int:campaign_id>/factions/<int:group_id>/members/<int:char_id>/remove', methods=['POST'])
+@campaign_access_required
+@dm_required
+def faction_member_remove(group_id, char_id):
+    """Take one character out of a faction (their other factions stay). Scoped to this campaign and faction."""
+    db = get_db()
+    if db.execute('SELECT 1 FROM characters c JOIN groups gr ON gr.campaign_id = c.campaign_id '
+                  'WHERE c.id = ? AND gr.id = ? AND c.campaign_id = ?', (char_id, group_id, g.campaign_id)).fetchone():
+        db.execute('DELETE FROM character_groups WHERE character_id = ? AND group_id = ?', (char_id, group_id))
+        _resync_main_faction(db, char_id)
+    db.commit()
+    db.close()
+    return redirect(url_for('faction_detail', group_id=group_id))
+
+
+@app.route('/campaigns/<int:campaign_id>/factions/<int:group_id>/edit', methods=['GET', 'POST'])
+@campaign_access_required
+@dm_required
+def faction_edit(group_id):
+    db = get_db()
+    group = db.execute('SELECT * FROM groups WHERE id = ? AND campaign_id = ?', (group_id, g.campaign_id)).fetchone()
+    if group is None:
+        db.close()
+        return redirect(url_for('factions_list'))
+    if request.method == 'POST':
+        _save_faction(db, group_id)
+        db.close()
+        return redirect(url_for('faction_detail', group_id=group_id))
+    candidates = _faction_candidates(db)
+    db.close()
+    return render_template('group_form.html', group=group, candidates=candidates)
+
+
+def _faction_candidates(db):
+    """Everyone in this campaign who could be pulled into a faction (for the search-and-add box)."""
+    rows = db.execute('''
+        SELECT c.id, c.name, c.is_npc, c.avatar_path, c.group_id, c.class_key
+        FROM characters c
+        WHERE c.campaign_id = ? AND c.is_temp_familiar = 0
+        ORDER BY lower(c.name) ASC
+    ''', (g.campaign_id,)).fetchall()
+    by_char = _factions_by_character(db, g.campaign_id)
+    return [dict(r, group_ids=[f['id'] for f in by_char.get(r['id'], [])],
+                 group_names=[f['name'] for f in by_char.get(r['id'], [])]) for r in rows]
+
+
+_COLOR_RE = re.compile(r'^#[0-9a-fA-F]{6}$')
+
+
+def _campaign_faction_id(db, raw):
+    """A character may only join a group of ITS OWN campaign; anything else becomes 'no group'."""
+    try:
+        gid = int(raw)
+    except (TypeError, ValueError):
+        return None
+    ok = db.execute('SELECT 1 FROM groups WHERE id = ? AND campaign_id = ?', (gid, g.campaign_id)).fetchone()
+    return gid if ok else None
+
+
+def _save_faction(db, group_id):
     form = request.form
-    name = form.get('name', '').strip() or 'Unnamed Group'
+    name = form.get('name', '').strip() or 'Unnamed Faction'
     bio = form.get('bio', '')
     color = form.get('color') or '#c9a24b'
-    avatar_file = request.files.get('avatar')
-    avatar_path = save_upload(avatar_file, 'avatars')
+    if not _COLOR_RE.match(color):
+        color = '#c9a24b'
+    avatar_path = save_upload_field('avatar', 'avatars')
     remove_avatar = form.get('remove_avatar') == '1'
 
     if group_id is None:
-        db.execute('INSERT INTO groups (name, avatar_path, bio, color) VALUES (?, ?, ?, ?)',
-                   (name, avatar_path, bio, color))
+        group_id = db.execute('INSERT INTO groups (name, avatar_path, bio, color, campaign_id, created_by) VALUES (?, ?, ?, ?, ?, ?)',
+                              (name, avatar_path, bio, color, g.campaign_id, session['user_id'])).lastrowid
     else:
         if avatar_path:
             old = db.execute('SELECT avatar_path FROM groups WHERE id = ?', (group_id,)).fetchone()
@@ -399,85 +1930,221 @@ def _save_group(db, group_id):
                 delete_upload(old['avatar_path'])
             db.execute('UPDATE groups SET avatar_path = NULL WHERE id = ?', (group_id,))
         db.execute('UPDATE groups SET name=?, bio=?, color=? WHERE id=?', (name, bio, color, group_id))
+    # Characters picked in the form's search box join this faction (keeping any others they are in),
+    # on creation as well as on edit.  Only this campaign's own characters can be added;
+    # foreign/garbage ids are ignored.
+    for raw_id in dict.fromkeys(request.form.getlist('add_character_ids')):
+        try:
+            cid_to_add = int(raw_id)
+        except (TypeError, ValueError):
+            continue
+        if db.execute('SELECT 1 FROM characters WHERE id = ? AND campaign_id = ? AND is_temp_familiar = 0',
+                      (cid_to_add, g.campaign_id)).fetchone():
+            _add_character_to_faction(db, cid_to_add, group_id)
     db.commit()
 
 
-@app.route('/groups/<int:group_id>/delete', methods=['POST'])
-def group_delete(group_id):
+@app.route('/campaigns/<int:campaign_id>/factions/<int:group_id>/delete', methods=['POST'])
+@campaign_access_required
+@dm_required
+def faction_delete(group_id):
     db = get_db()
-    group = db.execute('SELECT avatar_path FROM groups WHERE id = ?', (group_id,)).fetchone()
+    group = db.execute('SELECT avatar_path, created_by FROM groups WHERE id = ? AND campaign_id = ?', (group_id, g.campaign_id)).fetchone()
+    if group and not can_delete(group['created_by']):
+        db.close()
+        abort(403)
     if group:
         delete_upload(group['avatar_path'])
-    db.execute('DELETE FROM groups WHERE id = ?', (group_id,))
-    db.commit()
+        members = [r['character_id'] for r in db.execute('SELECT character_id FROM character_groups WHERE group_id = ?', (group_id,)).fetchall()]
+        db.execute('DELETE FROM character_groups WHERE group_id = ?', (group_id,))
+        db.execute('DELETE FROM groups WHERE id = ? AND campaign_id = ?', (group_id, g.campaign_id))
+        for cid_ in members:                       # anyone whose MAIN faction this was moves on to their next one
+            _resync_main_faction(db, cid_)
+        db.commit()
     db.close()
-    return redirect(url_for('groups_list'))
+    return redirect(url_for('factions_list'))
 
 
 # ---------------- API (for future battle screen use) ----------------
 
-@app.route('/api/characters')
+@app.route('/campaigns/<int:campaign_id>/api/characters')
+@campaign_access_required
 def api_characters():
     db = get_db()
     rows = db.execute('''
         SELECT c.*, g.name AS group_name, g.color AS group_color
         FROM characters c LEFT JOIN groups g ON c.group_id = g.id
-        WHERE c.is_temp_familiar = 0
-        ORDER BY c.name COLLATE NOCASE ASC
-    ''').fetchall()
+        WHERE c.is_temp_familiar = 0 AND c.campaign_id = ?
+        ORDER BY lower(c.name) ASC
+    ''', (g.campaign_id,)).fetchall()
+    by_char = _factions_by_character(db, g.campaign_id)
     db.close()
-    return jsonify([dict(r) for r in rows])
+    out = []
+    for r in rows:
+        d = dict(r, factions=by_char.get(r['id'], []))
+        if not g.is_dm:
+            if d['is_npc']:
+                # Players never receive an NPC's numbers (same allow-list as the detail API).
+                d = {k: d[k] for k in ('id', 'name', 'avatar_path', 'level', 'is_npc',
+                                       'group_id', 'group_name', 'group_color', 'factions')}
+                d['hidden_stats'] = True
+            else:
+                d['notes'] = notes_for_viewer(d['notes'], can_see_hidden_notes(d))
+        out.append(d)
+    return jsonify(out)
 
 
-@app.route('/api/characters/<int:char_id>/detail')
+@app.route('/campaigns/<int:campaign_id>/api/characters/<int:char_id>/detail')
+@campaign_access_required
 def api_character_detail(char_id):
     db = get_db()
     character = db.execute('''
-        SELECT c.*, g.name AS group_name, g.color AS group_color
+        SELECT c.*, g.name AS group_name, g.color AS group_color, mk.username AS made_by
         FROM characters c LEFT JOIN groups g ON c.group_id = g.id
-        WHERE c.id = ?
-    ''', (char_id,)).fetchone()
+        LEFT JOIN users mk ON mk.id = c.created_by
+        WHERE c.id = ? AND c.campaign_id = ?
+    ''', (char_id, g.campaign_id)).fetchone()
     if character is None:
         db.close()
         return jsonify({'error': 'not found'}), 404
+    if not g.is_dm and character['is_npc']:
+        # 5e convention: a Player may read an NPC's notes but never its
+        # numbers. This is the real enforcement point -- an allow-list, so a
+        # column added to `characters` later can't leak by default. No stat
+        # scores, HP, AC, raw notes or sheet images are sent.
+        factions = _factions_by_character(db, g.campaign_id).get(char_id, [])
+        db.close()
+        return jsonify({
+            'id': character['id'],
+            'name': character['name'],
+            'avatar_path': character['avatar_path'],
+            'level': character['level'],
+            'is_npc': character['is_npc'],
+            'group_name': character['group_name'],
+            'group_color': character['group_color'],
+            'factions': factions,
+            'notes_html': notes_to_html(character['notes'], show_hidden=can_see_hidden_notes(character)),
+            'sheets': [],
+            'made_by': character['made_by'],
+            'can_delete': can_delete(character['created_by']),
+            'hidden_stats': True,
+        })
     sheets = db.execute('SELECT * FROM character_sheets WHERE character_id = ? ORDER BY sort_order', (char_id,)).fetchall()
+    factions = _factions_by_character(db, g.campaign_id).get(char_id, [])
     db.close()
     data = dict(character)
+    data['factions'] = factions
+    data['can_delete'] = can_delete(character['created_by'])
+    can_see_hidden = can_see_hidden_notes(character)
+    data['notes'] = notes_for_viewer(character['notes'], can_see_hidden)   # raw JSON must not carry hidden notes
     data['sheets'] = [dict(s) for s in sheets]
-    data['notes_html'] = notes_to_html(character['notes'])
+    data['notes_html'] = notes_to_html(character['notes'], show_hidden=can_see_hidden)
+    data['sheet_html'] = _character_sheet_html(character)
+    data['sheet'] = dnd5e.derive(character)       # the same numbers as sheet_html, as data, for the click-to-roll popup
     return jsonify(data)
 
 
 # ---------------- BATTLE ----------------
 
-@app.route('/battle')
+@app.route('/campaigns/<int:campaign_id>/battle')
+@campaign_access_required
 def battle_view():
     db = get_db()
     characters = db.execute('''
         SELECT c.*, g.name AS group_name, g.color AS group_color
         FROM characters c LEFT JOIN groups g ON c.group_id = g.id
-        WHERE c.is_temp_familiar = 0
-        ORDER BY c.name COLLATE NOCASE ASC
-    ''').fetchall()
+        WHERE c.is_temp_familiar = 0 AND c.campaign_id = ?
+        ORDER BY lower(c.name) ASC
+    ''', (g.campaign_id,)).fetchall()
+    by_char = _factions_by_character(db, g.campaign_id)
     db.close()
-    return render_template('battle.html', characters=[dict(c) for c in characters],
+    characters = [dict(c, factions=by_char.get(c['id'], [])) for c in characters]
+    if not g.is_dm:
+        # A Player can't add anyone to the battle anyway (the "Add Character"
+        # modal is DM-only), but don't hand the roster's stat block to the
+        # page source either -- keep only what the (hidden) picker UI needs.
+        characters = [{
+            'id': c['id'], 'name': c['name'], 'avatar_path': c['avatar_path'],
+            'group_id': c['group_id'], 'group_name': c['group_name'], 'group_color': c['group_color'],
+            'factions': c['factions'], 'is_npc': c['is_npc'],
+        } for c in characters]
+    return render_template('battle.html', characters=characters,
+                            conditions=[{'key': k, 'label': label} for k, label in BATTLE_CONDITIONS],
                             added_id=request.args.get('added'))
 
 
-def _battle_rows(db):
+# The standard 5e conditions, in the order they are shown.  (Exhaustion is a plain on/off flag here.)
+BATTLE_CONDITIONS = [
+    ('blinded', 'Blinded'), ('charmed', 'Charmed'), ('deafened', 'Deafened'), ('exhaustion', 'Exhaustion'),
+    ('frightened', 'Frightened'), ('grappled', 'Grappled'), ('incapacitated', 'Incapacitated'),
+    ('invisible', 'Invisible'), ('paralyzed', 'Paralyzed'), ('petrified', 'Petrified'),
+    ('poisoned', 'Poisoned'), ('prone', 'Prone'), ('restrained', 'Restrained'), ('stunned', 'Stunned'),
+    ('unconscious', 'Unconscious'),
+]
+_CONDITION_KEYS = [k for k, _label in BATTLE_CONDITIONS]
+
+# Custom conditions: free text the DM types for one participant ("Hexed", "On fire"...).  Plain text only (the
+# screens escape it), short, and capped so a participant row can't turn into a notice board.
+MAX_CUSTOM_CONDITIONS = 3
+CUSTOM_CONDITION_MAX_LEN = 24
+
+
+def _clean_custom_conditions(raw):
+    """Validated list of custom condition names (whitespace tidied, case-insensitive duplicates dropped).
+    Raises ValueError for anything that is not a list of 1..24-character strings, or has too many entries."""
+    if not isinstance(raw, list) or len(raw) > MAX_CUSTOM_CONDITIONS:
+        raise ValueError('custom_conditions')
+    names = []
+    for item in raw:
+        if not isinstance(item, str):
+            raise ValueError('custom_conditions')
+        name = ' '.join(''.join(ch for ch in item if ch.isprintable()).split())
+        if not name or len(name) > CUSTOM_CONDITION_MAX_LEN:
+            raise ValueError('custom_conditions')
+        if name.lower() not in [n.lower() for n in names]:
+            names.append(name)
+    return names
+
+
+def _load_custom_conditions(stored):
+    try:
+        return _clean_custom_conditions(json.loads(stored or '[]'))
+    except (ValueError, TypeError):
+        return []
+
+
+def _battle_rows(db, redact_enemies=False):
+    """redact_enemies=True (a Player viewing the battle) strips HP, AC, and
+    initiative off every NPC/monster row before it ever reaches the
+    response -- this is the actual enforcement point (5e conventions: a
+    player shouldn't know a monster's exact numbers), the client-side hiding
+    is just presentation on top of it. PCs (is_npc=0) and familiars are
+    never redacted -- a party can see its own stats."""
     rows = db.execute('''
         SELECT bp.*, c.name AS char_name, c.avatar_path, c.is_npc, c.max_hp AS char_max_hp,
-               c.armor_class AS base_ac, c.is_temp_familiar, c.familiar_icon_key,
+               c.armor_class AS base_ac, c.is_temp_familiar, c.familiar_icon_key, c.class_key,
                g.id AS gid, g.name AS group_name, g.color AS group_color
         FROM battle_participants bp
         JOIN characters c ON bp.character_id = c.id
         LEFT JOIN groups g ON c.group_id = g.id
+        WHERE c.campaign_id = ?
         ORDER BY bp.sort_order ASC, bp.id ASC
-    ''').fetchall()
+    ''', (g.campaign_id,)).fetchall()
     rows = [dict(r) for r in rows]
+
+    turn = db.execute('SELECT battle_round, battle_turn_id FROM campaigns WHERE id = ?', (g.campaign_id,)).fetchone()
+    for r in rows:
+        r['conditions'] = [k for k in _CONDITION_KEYS if k in (r.get('conditions') or '').split(',')]
+        r['custom_conditions'] = _load_custom_conditions(r.get('custom_conditions'))
+        r['is_active'] = bool(turn and turn['battle_turn_id'] == r['id'])
+        r['battle_round'] = turn['battle_round'] if turn else 1
 
     for r in rows:
         r['effective_ac'] = r['ac_override'] if r['ac_override'] is not None else r['base_ac']
+        # A binary "at 0 HP but not yet confirmed dead" flag is safe to send
+        # even when the exact HP is redacted -- it's what lets a Player see
+        # a hidden enemy go down without ever learning its actual numbers.
+        r['is_downed'] = bool(r['current_hp'] is not None and r['current_hp'] <= 0 and not r['is_dead'])
 
     # compute duplicate-name suffixes, in the order participants were added
     name_counts = {}
@@ -491,7 +2158,67 @@ def _battle_rows(db):
             r['display_name'] = f"{n} #{name_seen[n]}"
         else:
             r['display_name'] = n
+
+    if redact_enemies:
+        for r in rows:
+            # A familiar the DM has marked as an NPC gets the same treatment
+            # as any other monster -- only a familiar left as a PC (or any
+            # real PC) stays fully visible to its party.
+            if r['is_npc']:
+                r['hidden_stats'] = True
+                # conditions (standard and custom) stay visible: the table can see what is affecting a monster
+                r['class_key'] = None                  # ...and so is what class it is
+                r['current_hp'] = None
+                r['char_max_hp'] = None
+                r['temp_hp'] = None
+                r['initiative'] = None
+                r['ac_override'] = None
+                r['effective_ac'] = None
+                r['base_ac'] = None
     return rows
+
+
+def _turn_order(db):
+    """Participants in turn order: highest initiative first, ties by the order they were added.
+    This is always computed from the real initiative values on the server, whatever order a
+    screen happens to sort its list in (and whether or not a Player can see the numbers)."""
+    rows = db.execute('''
+        SELECT bp.id, bp.is_dead
+        FROM battle_participants bp JOIN characters c ON bp.character_id = c.id
+        WHERE c.campaign_id = ?
+        ORDER BY bp.initiative DESC, bp.sort_order ASC, bp.id ASC
+    ''', (g.campaign_id,)).fetchall()
+    return [(r['id'], bool(r['is_dead'])) for r in rows]
+
+
+def _pass_turn(db, skip_id=None, step=1):
+    """Move the turn to the next (step=1) or previous (step=-1) living participant.  Dead ones are
+    skipped, and so is `skip_id`, someone who is about to be removed.  Going past the end of the
+    order starts a new round; going back past the top returns to the previous round (never below 1).
+    Returns False if someone else moved the turn first, so a double click never skips a person."""
+    camp = db.execute('SELECT battle_round, battle_turn_id FROM campaigns WHERE id = ?', (g.campaign_id,)).fetchone()
+    order = _turn_order(db)
+    ids = [i for i, _dead in order]
+    alive = {i for i, dead in order if not dead and i != skip_id}
+    current, rnd, nxt = camp['battle_turn_id'], camp['battle_round'], None
+    start = ids.index(current) if current in ids else -1
+    if step < 0 and start < 0:
+        return True                                        # nothing has started, so there is nothing to go back to
+    for k in range(1, len(ids) + 1):
+        j = start + step * k
+        if ids[j % len(ids)] in alive:
+            nxt = ids[j % len(ids)]
+            if step > 0 and start >= 0 and j >= len(ids):
+                rnd += 1                                   # went past the last participant
+            elif step < 0 and j < 0:
+                if rnd <= 1:
+                    return True                            # already at the very first turn of round 1
+                rnd -= 1
+            break
+    cur = db.execute(
+        'UPDATE campaigns SET battle_turn_id = ?, battle_round = ? WHERE id = ? AND battle_turn_id IS NOT DISTINCT FROM CAST(? AS INTEGER)',
+        (nxt, rnd if nxt is not None else camp['battle_round'], g.campaign_id, current))
+    return cur.rowcount == 1
 
 
 def _create_familiar_participant(db, icon_key, custom_name):
@@ -502,13 +2229,18 @@ def _create_familiar_participant(db, icon_key, custom_name):
     the participant row too."""
     display_name = custom_name or (icon_key or 'familiar').capitalize()
     cur = db.execute(
-        '''INSERT INTO characters (name, level, max_hp, armor_class, is_npc, is_temp_familiar, familiar_icon_key)
-           VALUES (?, 1, 4, 10, 1, 1, ?)''',
-        (display_name, icon_key)
+        '''INSERT INTO characters (name, level, max_hp, armor_class, is_npc, is_temp_familiar, familiar_icon_key, campaign_id, created_by)
+           VALUES (?, 1, 4, 10, 0, 1, ?, ?, ?)''',
+        (display_name, icon_key, g.campaign_id, session['user_id'])
     )
     char_id = cur.lastrowid
     cur2 = db.execute('INSERT INTO battle_participants (character_id, current_hp) VALUES (?, 4)', (char_id,))
     return cur2.lastrowid
+
+
+def _detach_character_pins(db, map_id):
+    """An unlinked map keeps its characters as plain map tokens: they just stop pointing at battle rows."""
+    db.execute("UPDATE map_pins SET participant_id = NULL WHERE map_id = ? AND pin_type = 'character'", (map_id,))
 
 
 def _cleanup_familiar_participants(db, map_id):
@@ -527,20 +2259,23 @@ def _cleanup_familiar_participants(db, map_id):
     db.commit()
 
 
-@app.route('/api/battle')
+@app.route('/campaigns/<int:campaign_id>/api/battle')
+@campaign_access_required
 def api_battle_list():
     db = get_db()
-    rows = _battle_rows(db)
+    rows = _battle_rows(db, redact_enemies=not g.is_dm)
     db.close()
     return jsonify(rows)
 
 
-@app.route('/api/battle/add', methods=['POST'])
+@app.route('/campaigns/<int:campaign_id>/api/battle/add', methods=['POST'])
+@campaign_access_required
+@dm_required
 def api_battle_add():
     data = request.get_json(force=True)
     character_id = data.get('character_id')
     db = get_db()
-    char = db.execute('SELECT max_hp FROM characters WHERE id = ?', (character_id,)).fetchone()
+    char = db.execute('SELECT max_hp FROM characters WHERE id = ? AND campaign_id = ?', (character_id, g.campaign_id)).fetchone()
     if char is None:
         db.close()
         return jsonify({'error': 'character not found'}), 404
@@ -555,12 +2290,77 @@ def api_battle_add():
     return jsonify(rows)
 
 
-@app.route('/api/battle/add-group', methods=['POST'])
+MONSTER_COUNT_MAX = 12
+_HP_ROLL_RE = re.compile(r'^\s*(\d{1,3})\s*d\s*(\d{1,3})\s*(?:([+-])\s*(\d{1,4}))?\s*$', re.I)
+
+
+def _roll_monster_hp(expr, average):
+    """Hit points from the stat block's dice ("3d6+3"); the printed average if it cannot be read."""
+    m = _HP_ROLL_RE.match(expr or '')
+    if not m:
+        return average
+    n, sides = int(m.group(1)), int(m.group(2))
+    if not (1 <= n <= 100 and 2 <= sides <= 100):
+        return average
+    bonus = int(m.group(4) or 0) * (-1 if m.group(3) == '-' else 1)
+    return max(1, sum(secrets.randbelow(sides) + 1 for _ in range(n)) + bonus)
+
+
+@app.route('/campaigns/<int:campaign_id>/api/battle/add-monster', methods=['POST'])
+@campaign_access_required
+@dm_required
+def api_battle_add_monster():
+    """Create NPCs from a 2024 stat block and put them straight into the battle.
+    Body: {ref: 'monsters/goblin-warrior', count: 1-12, hp: 'average' | 'rolled'}.  One character per copy
+    ("Goblin 1", "Goblin 2"...), so each can have its own rolled hit points; the stat block is a note hidden from Players."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'bad request'}), 400
+    try:
+        count = 1 if data.get('count') in (None, '') else int(data['count'])
+    except (TypeError, ValueError):
+        return jsonify({'error': 'bad request'}), 400
+    if not 1 <= count <= MONSTER_COUNT_MAX:
+        return jsonify({'error': f'Add between 1 and {MONSTER_COUNT_MAX} at a time.'}), 400
+    rolled = data.get('hp') == 'rolled'
+    try:
+        entry = srd.detail('monsters', data.get('ref'))
+    except srd.SrdError as e:
+        return jsonify({'error': str(e)}), _srd_status(e)
+    c = entry['prefill']
+    notes = sanitize_notes_payload(json.dumps([{'t': n, 'h': 1} for n in entry.get('notes') or []]))
+    skill_prof = json.dumps(dnd5e.clean_skill_prof(c['skill_prof']))
+    save_prof = json.dumps(dnd5e.clean_save_prof(c['save_prof']))
+    db = get_db()
+    max_order = db.execute('SELECT COALESCE(MAX(sort_order), -1) AS m FROM battle_participants').fetchone()['m']
+    for i in range(1, count + 1):
+        hp = _roll_monster_hp(c.get('hp_roll'), c['max_hp']) if rolled else c['max_hp']
+        cur = db.execute('''
+            INSERT INTO characters
+            (name, is_npc, level, max_hp, str_score, dex_score, con_score, int_score, wis_score, cha_score,
+             armor_class, notes, campaign_id, created_by, speed, skill_prof, save_prof)
+            VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ''', ((c['name'] if count == 1 else f"{c['name']} {i}")[:120], c['level'], hp, c['str_score'], c['dex_score'],
+              c['con_score'], c['int_score'], c['wis_score'], c['cha_score'], c['armor_class'], notes,
+              g.campaign_id, session['user_id'], c['speed'], skill_prof, save_prof))
+        max_order += 1
+        db.execute('INSERT INTO battle_participants (character_id, current_hp, initiative, is_dead, sort_order) VALUES (?, ?, 0, 0, ?)',
+                   (cur.lastrowid, hp, max_order))
+    db.commit()
+    rows = _battle_rows(db)
+    db.close()
+    return jsonify(rows)
+
+
+@app.route('/campaigns/<int:campaign_id>/api/battle/add-group', methods=['POST'])
+@campaign_access_required
+@dm_required
 def api_battle_add_group():
     data = request.get_json(force=True)
     group_id = data.get('group_id')
     db = get_db()
-    members = db.execute('SELECT id, max_hp FROM characters WHERE group_id = ?', (group_id,)).fetchall()
+    members = db.execute('SELECT c.id, c.max_hp FROM characters c JOIN character_groups cg ON cg.character_id = c.id '
+                         'WHERE cg.group_id = ? AND c.campaign_id = ? ORDER BY c.id', (group_id, g.campaign_id)).fetchall()
     max_order = db.execute('SELECT COALESCE(MAX(sort_order), -1) AS m FROM battle_participants').fetchone()['m']
     for i, m in enumerate(members):
         db.execute('''
@@ -573,50 +2373,62 @@ def api_battle_add_group():
     return jsonify(rows)
 
 
-@app.route('/api/battle/<int:pid>/heal', methods=['POST'])
+@app.route('/campaigns/<int:campaign_id>/api/battle/<int:pid>/heal', methods=['POST'])
+@campaign_access_required
+@dm_required
 def api_battle_heal(pid):
     data = request.get_json(force=True)
     amount = max(0, int(data.get('amount', 0)))
     db = get_db()
-    row = db.execute('''
-        SELECT bp.current_hp, c.max_hp FROM battle_participants bp
-        JOIN characters c ON bp.character_id = c.id WHERE bp.id = ?
-    ''', (pid,)).fetchone()
-    if row is None:
+    # One atomic statement (no read-then-write), so two people healing/damaging
+    # the same creature at the same moment can never overwrite each other.
+    cur = db.execute('''
+        UPDATE battle_participants SET
+            current_hp = LEAST(c.max_hp, battle_participants.current_hp + ?),
+            is_dead = CASE WHEN LEAST(c.max_hp, battle_participants.current_hp + ?) > 0
+                           THEN 0 ELSE battle_participants.is_dead END
+        FROM characters c
+        WHERE battle_participants.id = ? AND battle_participants.character_id = c.id
+    ''', (amount, amount, pid))
+    if cur.rowcount == 0:
+        db.rollback()
         db.close()
         return jsonify({'error': 'not found'}), 404
-    new_hp = min(row['max_hp'], row['current_hp'] + amount)
-    is_dead = 0 if new_hp > 0 else db.execute('SELECT is_dead FROM battle_participants WHERE id=?', (pid,)).fetchone()['is_dead']
-    db.execute('UPDATE battle_participants SET current_hp = ?, is_dead = ? WHERE id = ?', (new_hp, is_dead, pid))
     db.commit()
     rows = _battle_rows(db)
     db.close()
     return jsonify(rows)
 
 
-@app.route('/api/battle/<int:pid>/damage', methods=['POST'])
+@app.route('/campaigns/<int:campaign_id>/api/battle/<int:pid>/damage', methods=['POST'])
+@campaign_access_required
+@dm_required
 def api_battle_damage(pid):
     data = request.get_json(force=True)
     amount = max(0, int(data.get('amount', 0)))
     db = get_db()
-    row = db.execute('SELECT current_hp, temp_hp FROM battle_participants WHERE id = ?', (pid,)).fetchone()
-    if row is None:
+    # Temporary HP absorbs damage first (standard D&D rule); any leftover spills
+    # onto real HP.  Done as ONE atomic statement (all right-hand sides see the
+    # row's pre-update values) so concurrent hits are never lost.
+    cur = db.execute('''
+        UPDATE battle_participants SET
+            temp_hp    = COALESCE(temp_hp, 0) - LEAST(COALESCE(temp_hp, 0), ?),
+            current_hp = GREATEST(0, current_hp - (? - LEAST(COALESCE(temp_hp, 0), ?)))
+        WHERE id = ?
+    ''', (amount, amount, amount, pid))
+    if cur.rowcount == 0:
+        db.rollback()
         db.close()
         return jsonify({'error': 'not found'}), 404
-    temp_hp = row['temp_hp'] or 0
-    # Temporary HP absorbs damage first (standard D&D rule); any leftover spills onto real HP
-    absorbed = min(temp_hp, amount)
-    new_temp = temp_hp - absorbed
-    remaining = amount - absorbed
-    new_hp = max(0, row['current_hp'] - remaining)
-    db.execute('UPDATE battle_participants SET current_hp = ?, temp_hp = ? WHERE id = ?', (new_hp, new_temp, pid))
     db.commit()
     rows = _battle_rows(db)
     db.close()
     return jsonify(rows)
 
 
-@app.route('/api/battle/<int:pid>/temphp', methods=['POST'])
+@app.route('/campaigns/<int:campaign_id>/api/battle/<int:pid>/temphp', methods=['POST'])
+@campaign_access_required
+@dm_required
 def api_battle_temphp(pid):
     data = request.get_json(force=True)
     value = max(0, int(data.get('value', 0)))
@@ -628,27 +2440,34 @@ def api_battle_temphp(pid):
     return jsonify(rows)
 
 
-@app.route('/api/battle/<int:pid>/set_hp', methods=['POST'])
+@app.route('/campaigns/<int:campaign_id>/api/battle/<int:pid>/set_hp', methods=['POST'])
+@campaign_access_required
+@dm_required
 def api_battle_set_hp(pid):
     data = request.get_json(force=True)
     db = get_db()
-    row = db.execute('''
-        SELECT bp.is_dead, c.max_hp FROM battle_participants bp
-        JOIN characters c ON bp.character_id = c.id WHERE bp.id = ?
-    ''', (pid,)).fetchone()
-    if row is None:
+    wanted = int(data.get('value', 0))
+    cur = db.execute('''
+        UPDATE battle_participants SET
+            current_hp = GREATEST(0, LEAST(c.max_hp, ?)),
+            is_dead = CASE WHEN GREATEST(0, LEAST(c.max_hp, ?)) > 0
+                           THEN 0 ELSE battle_participants.is_dead END
+        FROM characters c
+        WHERE battle_participants.id = ? AND battle_participants.character_id = c.id
+    ''', (wanted, wanted, pid))
+    if cur.rowcount == 0:
+        db.rollback()
         db.close()
         return jsonify({'error': 'not found'}), 404
-    value = max(0, min(row['max_hp'], int(data.get('value', 0))))
-    is_dead = 0 if value > 0 else row['is_dead']
-    db.execute('UPDATE battle_participants SET current_hp = ?, is_dead = ? WHERE id = ?', (value, is_dead, pid))
     db.commit()
     rows = _battle_rows(db)
     db.close()
     return jsonify(rows)
 
 
-@app.route('/api/battle/<int:pid>/initiative', methods=['POST'])
+@app.route('/campaigns/<int:campaign_id>/api/battle/<int:pid>/initiative', methods=['POST'])
+@campaign_access_required
+@dm_required
 def api_battle_initiative(pid):
     data = request.get_json(force=True)
     value = int(data.get('value', 0))
@@ -660,7 +2479,27 @@ def api_battle_initiative(pid):
     return jsonify(rows)
 
 
-@app.route('/api/battle/<int:pid>/ac', methods=['POST'])
+@app.route('/campaigns/<int:campaign_id>/api/battle/roll-initiative', methods=['POST'])
+@campaign_access_required
+@dm_required
+def api_battle_roll_initiative():
+    """d20 + Dexterity modifier for everyone still standing.  Typing a number by hand keeps working afterwards."""
+    db = get_db()
+    for r in db.execute('''
+        SELECT bp.id, c.dex_score FROM battle_participants bp JOIN characters c ON c.id = bp.character_id
+        WHERE c.campaign_id = ? AND bp.is_dead = 0
+    ''', (g.campaign_id,)).fetchall():
+        total = secrets.randbelow(20) + 1 + dnd5e.modifier(r['dex_score'] if r['dex_score'] is not None else 10)
+        db.execute('UPDATE battle_participants SET initiative = ? WHERE id = ?', (total, r['id']))
+    db.commit()
+    rows = _battle_rows(db)
+    db.close()
+    return jsonify(rows)
+
+
+@app.route('/campaigns/<int:campaign_id>/api/battle/<int:pid>/ac', methods=['POST'])
+@campaign_access_required
+@dm_required
 def api_battle_ac(pid):
     data = request.get_json(force=True)
     value = int(data.get('value', 0))
@@ -672,7 +2511,9 @@ def api_battle_ac(pid):
     return jsonify(rows)
 
 
-@app.route('/api/battle/<int:pid>/max-hp', methods=['POST'])
+@app.route('/campaigns/<int:campaign_id>/api/battle/<int:pid>/max-hp', methods=['POST'])
+@campaign_access_required
+@dm_required
 def api_battle_max_hp(pid):
     """Familiars have no character sheet to edit max HP on, so the battle
     tracker lets you set it directly — real characters keep their sheet as
@@ -693,7 +2534,9 @@ def api_battle_max_hp(pid):
     return jsonify(rows)
 
 
-@app.route('/api/battle/<int:pid>/die', methods=['POST'])
+@app.route('/campaigns/<int:campaign_id>/api/battle/<int:pid>/die', methods=['POST'])
+@campaign_access_required
+@dm_required
 def api_battle_die(pid):
     db = get_db()
     db.execute('UPDATE battle_participants SET is_dead = 1 WHERE id = ?', (pid,))
@@ -703,7 +2546,9 @@ def api_battle_die(pid):
     return jsonify(rows)
 
 
-@app.route('/api/battle/<int:pid>/revive', methods=['POST'])
+@app.route('/campaigns/<int:campaign_id>/api/battle/<int:pid>/revive', methods=['POST'])
+@campaign_access_required
+@dm_required
 def api_battle_revive(pid):
     db = get_db()
     db.execute('UPDATE battle_participants SET is_dead = 0 WHERE id = ?', (pid,))
@@ -713,41 +2558,330 @@ def api_battle_revive(pid):
     return jsonify(rows)
 
 
-@app.route('/api/battle/<int:pid>/remove', methods=['POST'])
-def api_battle_remove(pid):
+@app.route('/campaigns/<int:campaign_id>/api/battle/<int:pid>/conditions', methods=['POST'])
+@campaign_access_required
+@dm_required
+def api_battle_conditions(pid):
+    """DM only. Replaces the participant's condition list (unknown names are refused)."""
+    payload = request.get_json(silent=True) or {}
+    wanted = payload.get('conditions')
+    if not isinstance(wanted, list) or any(not isinstance(k, str) or k not in _CONDITION_KEYS for k in wanted):
+        return jsonify({'error': 'Unknown condition'}), 400
+    custom = None                                          # omitted = leave the participant's custom conditions alone
+    if 'custom_conditions' in payload:
+        try:
+            custom = _clean_custom_conditions(payload['custom_conditions'])
+        except ValueError:
+            return jsonify({'error': 'Custom conditions: up to %d, each 1-%d characters of plain text.'
+                                     % (MAX_CUSTOM_CONDITIONS, CUSTOM_CONDITION_MAX_LEN)}), 400
     db = get_db()
-    db.execute('DELETE FROM battle_participants WHERE id = ?', (pid,))
+    db.execute('UPDATE battle_participants SET conditions = ? WHERE id = ?',
+               (','.join(k for k in _CONDITION_KEYS if k in wanted), pid))
+    if custom is not None:
+        db.execute('UPDATE battle_participants SET custom_conditions = ? WHERE id = ?', (json.dumps(custom), pid))
     db.commit()
     rows = _battle_rows(db)
     db.close()
     return jsonify(rows)
 
 
-@app.route('/api/battle/clear', methods=['POST'])
+@app.route('/campaigns/<int:campaign_id>/api/battle/next-turn', methods=['POST'])
+@campaign_access_required
+@dm_required
+def api_battle_next_turn():
+    """DM only. Starts the fight (first in initiative order) or passes the turn on; the round
+    counter goes up each time the order wraps round to the top."""
+    db = get_db()
+    _pass_turn(db)
+    db.commit()
+    rows = _battle_rows(db)
+    db.close()
+    return jsonify(rows)
+
+
+@app.route('/campaigns/<int:campaign_id>/api/battle/prev-turn', methods=['POST'])
+@campaign_access_required
+@dm_required
+def api_battle_prev_turn():
+    """DM only. Steps back one turn (undo a mis-click); going back past the top returns to the previous round."""
+    db = get_db()
+    _pass_turn(db, step=-1)
+    db.commit()
+    rows = _battle_rows(db)
+    db.close()
+    return jsonify(rows)
+
+
+@app.route('/campaigns/<int:campaign_id>/api/battle/restart-turns', methods=['POST'])
+@campaign_access_required
+@dm_required
+def api_battle_restart_turns():
+    """DM only. Back to round 1 with the first living participant in initiative order acting."""
+    db = get_db()
+    first = next((i for i, dead in _turn_order(db) if not dead), None)
+    db.execute('UPDATE campaigns SET battle_round = 1, battle_turn_id = ? WHERE id = ?', (first, g.campaign_id))
+    db.commit()
+    rows = _battle_rows(db)
+    db.close()
+    return jsonify(rows)
+
+
+def _remove_participant(db, pid):
+    """Take one participant out of this campaign's battle (the caller commits).  Removing whoever is acting
+    passes the turn on, and an emptied battle goes back to round 1."""
+    row = db.execute(
+        'SELECT bp.id FROM battle_participants bp JOIN characters c ON c.id = bp.character_id WHERE bp.id = ? AND c.campaign_id = ?',
+        (pid, g.campaign_id)).fetchone()
+    if row is None:
+        return False
+    camp = db.execute('SELECT battle_turn_id FROM campaigns WHERE id = ?', (g.campaign_id,)).fetchone()
+    if camp and camp['battle_turn_id'] == pid:
+        _pass_turn(db, skip_id=pid)
+    db.execute('DELETE FROM battle_participants WHERE id = ?', (pid,))
+    if not _turn_order(db):
+        db.execute('UPDATE campaigns SET battle_round = 1, battle_turn_id = NULL WHERE id = ?', (g.campaign_id,))
+    return True
+
+
+@app.route('/campaigns/<int:campaign_id>/api/battle/<int:pid>/remove', methods=['POST'])
+@campaign_access_required
+@dm_required
+def api_battle_remove(pid):
+    db = get_db()
+    _remove_participant(db, pid)
+    db.commit()
+    rows = _battle_rows(db)
+    db.close()
+    return jsonify(rows)
+
+
+@app.route('/campaigns/<int:campaign_id>/api/battle/clear', methods=['POST'])
+@campaign_access_required
+@dm_required
 def api_battle_clear():
     db = get_db()
-    db.execute('DELETE FROM battle_participants')
+    db.execute(
+        'DELETE FROM battle_participants WHERE character_id IN (SELECT id FROM characters WHERE campaign_id = ?)',
+        (g.campaign_id,)
+    )
+    db.execute('UPDATE campaigns SET battle_round = 1, battle_turn_id = NULL WHERE id = ?', (g.campaign_id,))
     db.commit()
     db.close()
     return jsonify([])
 
 
-@app.route('/dice')
+@app.route('/campaigns/<int:campaign_id>/dice')
+@campaign_access_required
 def dice_view():
     return render_template('dice.html')
 
 
+# ---------------- DICE: rolls are made on the server and shared with the whole campaign ----------------
+
+DICE_SIDES = (4, 6, 8, 10, 12, 20, 100)
+DICE_MAX_PER_ROLL = 40
+DICE_KEEP = 20                  # rolls kept per campaign: older ones are deleted as new ones arrive, so the table stays tiny
+DICE_FEED_LIMIT = DICE_KEEP
+DICE_NEEDS_MIGRATION = 'The dice log is not set up in this database yet. Run the database migrations (python migrate.py) and try again.'
+
+
+def _dice_error(message, status=400):
+    return jsonify({'error': message}), status
+
+
+def _roll_row_out(r, names):
+    """One stored roll as the browsers see it."""
+    try:
+        dice = json.loads(r['dice'])
+    except ValueError:
+        dice = []
+    try:
+        label_ = r['character_label']
+    except (KeyError, IndexError):         # a database that has not had migration 0019 yet
+        label_ = ''
+    return {'id': r['id'], 'user_id': r['user_id'], 'who': names.get(r['user_id'], 'Someone'),
+            'mine': r['user_id'] == session.get('user_id'),
+            'character_id': r['character_id'],
+            'character': label_ or names.get(('c', r['character_id'])),
+            'label': r['label'], 'dice': dice, 'modifier': r['modifier'], 'total': r['total'],
+            'mode': r['mode'], 'private': bool(r['private']), 'created_at': str(r['created_at'])}
+
+
+def _dice_feed(db, after=None, limit=DICE_FEED_LIMIT):
+    """Rolls this person may see, oldest first.  Private rolls go to DMs only (the roller always sees their own)."""
+    sql = 'SELECT * FROM dice_rolls WHERE campaign_id = ? AND (private = 0 OR user_id = ? OR ? = 1)'
+    params = [g.campaign_id, session['user_id'], 1 if g.is_dm else 0]
+    if after:
+        sql += ' AND id > ?'
+        params.append(after)
+    rows = db.execute(sql + ' ORDER BY id DESC LIMIT ?', params + [limit]).fetchall()
+    rows = list(reversed(rows))
+    names = {r['id']: r['username'] for r in db.execute(
+        'SELECT u.id, u.username FROM users u JOIN campaign_members cm ON cm.user_id = u.id WHERE cm.campaign_id = ?',
+        (g.campaign_id,)).fetchall()}
+    for r in db.execute('SELECT id, name FROM characters WHERE campaign_id = ?', (g.campaign_id,)).fetchall():
+        names[('c', r['id'])] = r['name']
+    return [_roll_row_out(r, names) for r in rows]
+
+
+@app.route('/campaigns/<int:campaign_id>/api/dice/roll', methods=['POST'])
+@campaign_access_required
+def dice_roll():
+    """Roll on the server (so everyone sees one honest result), store it, and return it.
+    Body: {dice: {"20": 1, "6": 2}, modifier, label, mode: normal|advantage|disadvantage, character_id, participant_id, private}.
+    Advantage / disadvantage need exactly one d20 and roll a second one, keeping the higher / lower."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return _dice_error('bad request')
+    spec = data.get('dice')
+    if not isinstance(spec, dict) or not spec:
+        return _dice_error('Pick at least one die.')
+    plan = []
+    for key, count in spec.items():
+        try:
+            sides, count = int(key), int(count)
+        except (TypeError, ValueError):
+            return _dice_error('bad request')
+        if sides not in DICE_SIDES or count < 0 or count > DICE_MAX_PER_ROLL:
+            return _dice_error('bad request')
+        plan += [sides] * count
+    if not plan or len(plan) > DICE_MAX_PER_ROLL:
+        return _dice_error(f'Roll between 1 and {DICE_MAX_PER_ROLL} dice at a time.')
+    try:
+        modifier = int(data.get('modifier') or 0)
+    except (TypeError, ValueError):
+        return _dice_error('bad request')
+    if abs(modifier) > 999:
+        return _dice_error('That modifier is out of range.')
+    mode = data.get('mode') or 'normal'
+    if mode not in ('normal', 'advantage', 'disadvantage'):
+        return _dice_error('bad request')
+    if mode != 'normal' and plan != [20]:
+        return _dice_error('Advantage and disadvantage need exactly one d20.')
+    label = str(data.get('label') or '').strip()[:80]
+    private = bool(data.get('private')) and g.is_dm
+
+    db = get_db()
+    character_id = None
+    if data.get('character_id') not in (None, ''):
+        try:
+            cid = int(data['character_id'])
+        except (TypeError, ValueError):
+            db.close()
+            return _dice_error('bad request')
+        ch = db.execute('SELECT id, is_npc FROM characters WHERE id = ? AND campaign_id = ?', (cid, g.campaign_id)).fetchone()
+        if ch is None:
+            db.close()
+            return _dice_error('Character not found.', 404)
+        if ch['is_npc'] and not g.is_dm:
+            db.close()
+            return _dice_error('Only the DM rolls for NPCs.', 403)
+        character_id = ch['id']
+    # Which copy in the battle rolled?  The number comes from the battle menu itself (never from the browser).
+    character_label = ''
+    if character_id and data.get('participant_id') not in (None, ''):
+        try:
+            pid_ = int(data['participant_id'])
+        except (TypeError, ValueError):
+            db.close()
+            return _dice_error('bad request')
+        for row in _battle_rows(db):
+            if row['id'] == pid_ and row['character_id'] == character_id:
+                character_label = row['display_name'][:80]
+                break
+
+    rolled = [{'sides': s, 'value': secrets.randbelow(s) + 1, 'dropped': False} for s in plan]
+    if mode != 'normal':
+        rolled.append({'sides': 20, 'value': secrets.randbelow(20) + 1, 'dropped': False})
+        drop = min(rolled, key=lambda d: d['value']) if mode == 'advantage' else max(rolled, key=lambda d: d['value'])
+        drop['dropped'] = True
+    total = sum(d['value'] for d in rolled if not d['dropped']) + modifier
+    try:
+        db.execute('INSERT INTO dice_rolls (campaign_id, user_id, character_id, character_label, label, dice, modifier, total, mode, private) '
+                   'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                   (g.campaign_id, session['user_id'], character_id, character_label, label, json.dumps(rolled), modifier, total, mode,
+                    1 if private else 0))
+        db.execute('DELETE FROM dice_rolls WHERE campaign_id = ? AND id NOT IN '
+                   '(SELECT id FROM dice_rolls WHERE campaign_id = ? ORDER BY id DESC LIMIT ?)',
+                   (g.campaign_id, g.campaign_id, DICE_KEEP))
+        db.commit()
+    except (pgerr.UndefinedTable, pgerr.UndefinedColumn):
+        db.rollback()
+        db.close()
+        return _dice_error(DICE_NEEDS_MIGRATION, 503)
+    latest = db.execute('SELECT MAX(id) AS m FROM dice_rolls WHERE campaign_id = ? AND user_id = ?',
+                        (g.campaign_id, session['user_id'])).fetchone()['m']
+    rolls = _dice_feed(db, after=latest - 1, limit=1)
+    db.close()
+    return jsonify(rolls[0] if rolls else {})
+
+
+@app.route('/campaigns/<int:campaign_id>/api/dice/rolls')
+@campaign_access_required
+def dice_rolls():
+    """The roll feed.  ?after=<id> returns rolls newer than that id; ?init=1 returns nothing but the newest id
+    (so a page that has just opened does not replay old rolls as toasts); with neither, the most recent rolls."""
+    db = get_db()
+    try:
+        if request.args.get('init'):
+            latest = db.execute('SELECT MAX(id) AS m FROM dice_rolls WHERE campaign_id = ?', (g.campaign_id,)).fetchone()['m'] or 0
+            return jsonify({'rolls': [], 'latest': latest})
+        try:
+            after = int(request.args.get('after') or 0)
+        except ValueError:
+            return _dice_error('bad request')
+        rolls = _dice_feed(db, after=after or None)
+        latest = db.execute('SELECT MAX(id) AS m FROM dice_rolls WHERE campaign_id = ?', (g.campaign_id,)).fetchone()['m'] or 0
+        return jsonify({'rolls': rolls, 'latest': latest})
+    except pgerr.UndefinedTable:
+        db.rollback()
+        return jsonify({'rolls': [], 'latest': 0, 'unavailable': True})      # not migrated yet: an empty feed, not an error on every page
+    finally:
+        db.close()
+
+
+# ---------------- RULES REFERENCE (spells, monsters, items: the public 5e API, 2024 rules) ----------------
+
+@app.route('/campaigns/<int:campaign_id>/reference')
+@campaign_access_required
+def reference_view():
+    return render_template('reference.html', kinds=list(srd.KINDS), version=srd.VERSION)
+
+
+def _srd_status(e):
+    return {'bad request': 400, 'not found': 404}.get(str(e), 502)
+
+
+@app.route('/campaigns/<int:campaign_id>/api/reference/search')
+@campaign_access_required
+def reference_search():
+    try:
+        return jsonify(srd.search(request.args.get('kind', ''), request.args.get('q', '')))
+    except srd.SrdError as e:
+        return jsonify({'error': str(e)}), _srd_status(e)
+
+
+@app.route('/campaigns/<int:campaign_id>/api/reference/entry')
+@campaign_access_required
+def reference_detail():
+    try:
+        return jsonify(srd.detail(request.args.get('kind', ''), request.args.get('ref', '')))
+    except srd.SrdError as e:
+        return jsonify({'error': str(e)}), _srd_status(e)
+
+
 # ---------------- EXPORT / IMPORT ----------------
 
-def _build_export_zip(group_ids=None, character_ids=None, download_name='campaign_export.zip'):
-    """Build a zip export. group_ids/character_ids of None means 'all';
-    an explicit list (including empty) restricts to just those rows.
-    Groups referenced by an exported character are always pulled in too,
-    so relinking on import still works even for a single-character export."""
+def _build_export_zip(campaign_id, group_ids=None, character_ids=None, download_name='campaign_export.zip'):
+    """Build a zip export scoped to one campaign. group_ids/character_ids of
+    None means 'all in this campaign'; an explicit list (including empty)
+    restricts to just those rows. Groups referenced by an exported character
+    are always pulled in too, so relinking on import still works even for a
+    single-character export."""
     db = get_db()
 
     if group_ids is None:
-        groups = db.execute('SELECT * FROM groups ORDER BY id').fetchall()
+        groups = db.execute('SELECT * FROM groups WHERE campaign_id = ? ORDER BY id', (campaign_id,)).fetchall()
     elif group_ids:
         placeholders = ','.join('?' * len(group_ids))
         groups = db.execute(f'SELECT * FROM groups WHERE id IN ({placeholders}) ORDER BY id', group_ids).fetchall()
@@ -755,16 +2889,27 @@ def _build_export_zip(group_ids=None, character_ids=None, download_name='campaig
         groups = []
 
     if character_ids is None:
-        characters = db.execute('SELECT * FROM characters ORDER BY id').fetchall()
+        characters = db.execute('SELECT * FROM characters WHERE campaign_id = ? ORDER BY id', (campaign_id,)).fetchall()
     elif character_ids:
         placeholders = ','.join('?' * len(character_ids))
         characters = db.execute(f'SELECT * FROM characters WHERE id IN ({placeholders}) ORDER BY id', character_ids).fetchall()
     else:
         characters = []
 
+    if not g.is_dm:
+        # Same boundary as the detail API: a Player's export never carries
+        # someone else's NPC (stat block + notes).
+        characters = [c for c in characters if not c['is_npc'] or c['created_by'] == session.get('user_id')]
+
     # Pull in any group referenced by an exported character but not already included
     existing_group_ids = {g['id'] for g in groups}
-    referenced_group_ids = {c['group_id'] for c in characters if c['group_id']} - existing_group_ids
+    member_rows = db.execute('SELECT character_id, group_id FROM character_groups ORDER BY character_id, position').fetchall() if characters else []
+    char_id_set = {c['id'] for c in characters}
+    groups_of = {}
+    for r in member_rows:
+        if r['character_id'] in char_id_set:
+            groups_of.setdefault(r['character_id'], []).append(r['group_id'])
+    referenced_group_ids = {gid for ids in groups_of.values() for gid in ids} - existing_group_ids
     if referenced_group_ids:
         placeholders = ','.join('?' * len(referenced_group_ids))
         extra_groups = db.execute(f'SELECT * FROM groups WHERE id IN ({placeholders})', list(referenced_group_ids)).fetchall()
@@ -806,8 +2951,13 @@ def _build_export_zip(group_ids=None, character_ids=None, download_name='campaig
                 'wis_score': c['wis_score'],
                 'cha_score': c['cha_score'],
                 'armor_class': c['armor_class'],
-                'notes': c['notes'],
+                'class_key': c['class_key'],
+                'speed': dnd5e.clean_speed(c['speed']),
+                'skill_prof': dnd5e.clean_skill_prof(c['skill_prof']),
+                'save_prof': dnd5e.clean_save_prof(c['save_prof']),
+                'notes': notes_for_viewer(c['notes'], can_see_hidden_notes(c)),
                 'group_name': group_id_to_name.get(c['group_id']),
+                'group_names': [group_id_to_name[i] for i in groups_of.get(c['id'], []) if i in group_id_to_name],
                 'avatar_file': c['avatar_path'],
                 'sheet_files': sheets_by_char.get(c['id'], []),
             }
@@ -820,23 +2970,32 @@ def _build_export_zip(group_ids=None, character_ids=None, download_name='campaig
         zf.writestr('manifest.json', json.dumps(manifest, indent=2))
         seen = set()
         referenced_paths = set()
-        for g in manifest['groups']:
-            if g['avatar_file']:
-                referenced_paths.add(g['avatar_file'])
+        for grp in manifest['groups']:
+            if grp['avatar_file']:
+                referenced_paths.add(grp['avatar_file'])
         for c in manifest['characters']:
             if c['avatar_file']:
                 referenced_paths.add(c['avatar_file'])
             for sp in c['sheet_files']:
                 referenced_paths.add(sp)
-        for rel_path in referenced_paths:
-            full = os.path.join(UPLOAD_DIR, rel_path)
-            if os.path.exists(full) and rel_path not in seen:
-                zf.write(full, arcname=f'images/{rel_path}')
+        st = get_storage()
+        wanted = sorted(p for p in referenced_paths if _UPLOAD_KEY_RE.match(p))
+        with ThreadPoolExecutor(8) as pool:                    # fetch the images concurrently
+            blobs = list(pool.map(lambda rel: (rel, st.get(UPLOADS, rel)), wanted))
+        for rel_path, blob in blobs:
+            if blob is not None and rel_path not in seen:
+                zf.writestr(f'images/{rel_path}', blob)
                 seen.add(rel_path)
 
-    buf.seek(0)
-    return send_file(buf, mimetype='application/zip', as_attachment=True,
-                      download_name=_dated_filename(download_name))
+    filename = _dated_filename(download_name)
+    payload = buf.getvalue()
+    if len(payload) <= DIRECT_INLINE_LIMIT:
+        return send_file(io.BytesIO(payload), mimetype='application/zip', as_attachment=True, download_name=filename)
+    # Too big to return through a serverless function (4.5 MB response cap): park it in
+    # private temp storage and send the browser to a short-lived signed download link.
+    key = f"exports/{session['user_id']}/{uuid.uuid4().hex}.zip"
+    st.put(TEMP, key, payload, 'application/zip')
+    return redirect(st.signed_download_url(TEMP, key, filename, 120))
 
 
 def _dated_filename(base_name):
@@ -854,128 +3013,180 @@ def _slugify(name):
     return slug or 'export'
 
 
-@app.route('/export/data')
+@app.route('/campaigns/<int:campaign_id>/export/data')
+@campaign_access_required
 def export_data():
-    return _build_export_zip(download_name='campaign_export.zip')
+    return _build_export_zip(g.campaign_id, download_name='campaign_export.zip')
 
 
-@app.route('/characters/<int:char_id>/export')
+@app.route('/campaigns/<int:campaign_id>/characters/<int:char_id>/export')
+@campaign_access_required
 def character_export(char_id):
     db = get_db()
-    row = db.execute('SELECT name FROM characters WHERE id = ?', (char_id,)).fetchone()
+    row = db.execute('SELECT name, is_npc, created_by FROM characters WHERE id = ? AND campaign_id = ?', (char_id, g.campaign_id)).fetchone()
     db.close()
     if row is None:
         return redirect(url_for('characters_list'))
-    return _build_export_zip(character_ids=[char_id], download_name=f'{_slugify(row["name"])}.zip')
+    if row['is_npc'] and not g.is_dm and row['created_by'] != session['user_id']:
+        abort(403)   # an NPC's stat block + notes are not a Player's to export
+    return _build_export_zip(g.campaign_id, character_ids=[char_id], download_name=f'{_slugify(row["name"])}.zip')
 
 
-@app.route('/groups/<int:group_id>/export')
-def group_export(group_id):
+@app.route('/campaigns/<int:campaign_id>/factions/<int:group_id>/export')
+@campaign_access_required
+def faction_export(group_id):
     db = get_db()
-    row = db.execute('SELECT name FROM groups WHERE id = ?', (group_id,)).fetchone()
+    row = db.execute('SELECT name FROM groups WHERE id = ? AND campaign_id = ?', (group_id, g.campaign_id)).fetchone()
     db.close()
     if row is None:
-        return redirect(url_for('groups_list'))
-    return _build_export_zip(group_ids=[group_id], character_ids=[], download_name=f'{_slugify(row["name"])}.zip')
+        return redirect(url_for('factions_list'))
+    return _build_export_zip(g.campaign_id, group_ids=[group_id], character_ids=[], download_name=f'{_slugify(row["name"])}.zip')
 
 
-@app.route('/import/data', methods=['POST'])
+@app.route('/campaigns/<int:campaign_id>/import/data', methods=['POST'])
+@campaign_access_required
 def import_data():
-    file = request.files.get('import_file')
-    if not file or file.filename == '':
-        return redirect(request.referrer or url_for('characters_list'))
-
+    dest = 'factions_list' if 'groups' in (request.referrer or '') else 'characters_list'
+    data, temp_key = _read_upload_source(request.files.get('import_file'), request.form.get('import_file__key'))
     try:
-        zf = zipfile.ZipFile(io.BytesIO(file.read()))
-        manifest = json.loads(zf.read('manifest.json'))
-    except (zipfile.BadZipFile, KeyError, json.JSONDecodeError):
-        dest = 'groups_list' if 'groups' in (request.referrer or '') else 'characters_list'
-        return redirect(url_for(dest, import_error=1))
+        if not data:
+            return redirect(request.referrer or url_for('characters_list'))
+        try:
+            zf, raw_manifest = importer.open_zip(data)
+            manifest = importer.normalize_manifest(raw_manifest, sanitize_notes_payload)
+        except importer.ImportRejected:
+            return redirect(url_for(dest, import_error=1))
+    finally:
+        if temp_key:
+            get_storage().delete(TEMP, temp_key)
+
+    pending = []                                   # (key, Processed) uploaded just before commit
 
     def extract_image(rel_path, subfolder):
-        """Pull an image out of the zip and save it under a fresh filename."""
+        """Validate an image from the zip and queue it under a fresh key."""
         if not rel_path:
             return None
-        arcname = f'images/{rel_path}'
-        if arcname not in zf.namelist():
+        try:
+            blob = importer.read_member(zf, f'images/{rel_path}', images.KIND_MAX_BYTES['maps'])
+            processed = images.process_image(blob, subfolder) if blob else None
+        except (importer.ImportRejected, images.ImageError):
+            return None                            # a bad image never blocks the rest of the import
+        if processed is None:
             return None
-        ext = rel_path.rsplit('.', 1)[-1].lower() if '.' in rel_path else 'png'
-        if ext not in ALLOWED_EXTENSIONS:
-            ext = 'png'
-        new_name = f"{uuid.uuid4().hex}.{ext}"
-        folder = os.path.join(UPLOAD_DIR, subfolder)
-        os.makedirs(folder, exist_ok=True)
-        with open(os.path.join(folder, new_name), 'wb') as out:
-            out.write(zf.read(arcname))
-        return f"{subfolder}/{new_name}"
+        key = f"{subfolder}/{uuid.uuid4().hex}.{processed.ext}"
+        pending.append((key, processed))
+        return key
 
     db = get_db()
 
     # Groups: dedupe by name (case-insensitive) so re-importing doesn't duplicate factions
-    existing_groups = {row['name'].lower(): row['id'] for row in db.execute('SELECT id, name FROM groups')}
+    # -- scoped to this campaign only, so importing into campaign B never
+    # matches a same-named group that only exists in campaign A.
+    existing_groups = {
+        row['name'].lower(): row['id']
+        for row in db.execute('SELECT id, name FROM groups WHERE campaign_id = ?', (g.campaign_id,))
+    }
     group_name_to_id = dict(existing_groups)
 
-    for g in manifest.get('groups', []):
-        key = (g.get('name') or '').lower()
+    for grp in manifest['groups']:
+        key = grp['name'].lower()
         if key in group_name_to_id:
             continue
-        avatar_path = extract_image(g.get('avatar_file'), 'avatars')
-        cur = db.execute('INSERT INTO groups (name, avatar_path, bio, color) VALUES (?, ?, ?, ?)',
-                          (g.get('name') or 'Unnamed Group', avatar_path, g.get('bio', ''), g.get('color', '#c9a24b')))
+        avatar_path = extract_image(grp['avatar_file'], 'avatars')
+        cur = db.execute('INSERT INTO groups (name, avatar_path, bio, color, campaign_id, created_by) VALUES (?, ?, ?, ?, ?, ?)',
+                          (grp['name'], avatar_path, grp['bio'], grp['color'], g.campaign_id, session['user_id']))
         group_name_to_id[key] = cur.lastrowid
 
     # Characters: always inserted as new records (never merged/overwritten)
-    for c in manifest.get('characters', []):
-        group_id = group_name_to_id.get((c.get('group_name') or '').lower())
-        avatar_path = extract_image(c.get('avatar_file'), 'avatars')
+    for c in manifest['characters']:
+        wanted = c.get('group_names') or ([c['group_name']] if c.get('group_name') else [])
+        import_group_ids = []
+        for nm in wanted:
+            gid_ = group_name_to_id.get((nm or '').lower())
+            if gid_ is not None and gid_ not in import_group_ids:
+                import_group_ids.append(gid_)
+        group_id = import_group_ids[0] if import_group_ids else None
+        avatar_path = extract_image(c['avatar_file'], 'avatars')
         cur = db.execute('''
             INSERT INTO characters
             (name, is_npc, level, max_hp, str_score, dex_score, con_score, int_score,
-             wis_score, cha_score, armor_class, avatar_path, notes, group_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ''', (c.get('name', 'Unnamed'), c.get('is_npc', 0), c.get('level', 1), c.get('max_hp', 10),
-              c.get('str_score', 10), c.get('dex_score', 10), c.get('con_score', 10), c.get('int_score', 10),
-              c.get('wis_score', 10), c.get('cha_score', 10), c.get('armor_class', 10),
-              avatar_path, c.get('notes', ''), group_id))
+             wis_score, cha_score, armor_class, avatar_path, notes, group_id, class_key, campaign_id, created_by,
+             speed, skill_prof, save_prof)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ''', (c['name'], c['is_npc'], c['level'], c['max_hp'],
+              c['str_score'], c['dex_score'], c['con_score'], c['int_score'],
+              c['wis_score'], c['cha_score'], c['armor_class'],
+              avatar_path, c['notes'], group_id, _clean_class(c.get('class_key')), g.campaign_id, session['user_id'],
+              dnd5e.clean_speed(c.get('speed')), json.dumps(dnd5e.clean_skill_prof(c.get('skill_prof'))),
+              json.dumps(dnd5e.clean_save_prof(c.get('save_prof')))))
         new_char_id = cur.lastrowid
+        for pos, gid_ in enumerate(import_group_ids):
+            db.execute('INSERT INTO character_groups (character_id, group_id, position) VALUES (?, ?, ?) RETURNING character_id', (new_char_id, gid_, pos))
 
-        for i, sheet_rel_path in enumerate(c.get('sheet_files', [])):
+        for i, sheet_rel_path in enumerate(c['sheet_files']):
             sheet_path = extract_image(sheet_rel_path, 'sheets')
             if sheet_path:
                 db.execute('INSERT INTO character_sheets (character_id, image_path, sort_order) VALUES (?, ?, ?)',
                            (new_char_id, sheet_path, i))
 
+    # Upload every queued image (in parallel) BEFORE committing, so a storage failure
+    # rolls the whole import back instead of leaving rows that point at missing files.
+    st = get_storage()
+    try:
+        with ThreadPoolExecutor(6) as pool:
+            list(pool.map(lambda item: st.put(UPLOADS, item[0], item[1].data, item[1].content_type), pending))
+    except Exception:
+        db.rollback()
+        db.close()
+        try:
+            st.delete_many(UPLOADS, [k for k, _ in pending])
+        except StorageError:
+            pass
+        raise
     db.commit()
     db.close()
 
-    dest = 'groups_list' if 'groups' in (request.referrer or '') else 'characters_list'
     return redirect(url_for(dest, imported=1))
 
 
 # ---------------- MAPS ----------------
 
-@app.route('/maps')
+@app.route('/campaigns/<int:campaign_id>/maps')
+@campaign_access_required
 def maps_list():
+    # Reopen the last map viewed in this campaign, like the editor was never
+    # left — unless we got here via the editor's own "Back to maps" link
+    # (?browse=1), which means the user explicitly wants the picker.
+    if not request.args.get('browse'):
+        last_id = session.get('last_map_by_campaign', {}).get(str(g.campaign_id))
+        if last_id:
+            db = get_db()
+            still_exists = db.execute(
+                'SELECT 1 FROM maps WHERE id = ? AND campaign_id = ?', (last_id, g.campaign_id)
+            ).fetchone()
+            db.close()
+            if still_exists:
+                return redirect(url_for('map_editor', map_id=last_id))
+
     db = get_db()
-    maps = db.execute('SELECT * FROM maps ORDER BY created_at DESC').fetchall()
+    maps = db.execute('''SELECT m.*, mk.username AS made_by FROM maps m LEFT JOIN users mk ON mk.id = m.created_by
+                          WHERE m.campaign_id = ? ORDER BY m.created_at DESC''', (g.campaign_id,)).fetchall()
     db.close()
-    return render_template('maps_list.html', maps=[dict(m) for m in maps])
+    return render_template('maps_list.html', maps=[dict(m) for m in maps],
+                           deletable={m['id'] for m in maps if can_delete(m['created_by'])})
 
 
-@app.route('/maps/new', methods=['POST'])
+@app.route('/campaigns/<int:campaign_id>/maps/new', methods=['POST'])
+@campaign_access_required
 def map_new():
     name = request.form.get('name', '').strip() or 'Untitled Map'
     image_file = request.files.get('image')
 
-    if image_file and image_file.filename != '':
-        image_path = save_upload(image_file, 'maps')
-        if not image_path:
+    if (image_file and image_file.filename) or request.form.get('image__key'):
+        stored = store_upload('image', 'maps', cap_dimension=images.OPTIMIZE_MAX_DIM)
+        if not stored:
             return redirect(url_for('maps_list'))
-        full_path = os.path.join(UPLOAD_DIR, image_path)
-        try:
-            width, height = enforce_map_image_max_dimension(full_path)
-        except Exception:
-            width, height = 1500, 1000
+        image_path, width, height = stored.path, stored.width, stored.height
     else:
         # No image provided: start with a blank white canvas at the requested size
         width = max(200, min(2000, int(request.form.get('blank_width', 1500) or 1500)))
@@ -984,8 +3195,8 @@ def map_new():
 
     db = get_db()
     cur = db.execute(
-        'INSERT INTO maps (name, image_path, image_width, image_height) VALUES (?, ?, ?, ?)',
-        (name, image_path, width, height)
+        'INSERT INTO maps (name, image_path, image_width, image_height, campaign_id, created_by) VALUES (?, ?, ?, ?, ?, ?)',
+        (name, image_path, width, height, g.campaign_id, session['user_id'])
     )
     map_id = cur.lastrowid
     db.commit()
@@ -993,35 +3204,223 @@ def map_new():
     return redirect(url_for('map_editor', map_id=map_id))
 
 
-@app.route('/maps/<int:map_id>')
+@app.route('/campaigns/<int:campaign_id>/maps/<int:map_id>')
+@campaign_access_required
 def map_editor(map_id):
     db = get_db()
-    m = db.execute('SELECT * FROM maps WHERE id = ?', (map_id,)).fetchone()
+    m = db.execute('SELECT * FROM maps WHERE id = ? AND campaign_id = ?', (map_id, g.campaign_id)).fetchone()
     db.close()
     if m is None:
-        return redirect(url_for('maps_list'))
-    return render_template('map_editor.html', map=dict(m))
+        return redirect(url_for('maps_list', browse=1))
+    session.setdefault('last_map_by_campaign', {})[str(g.campaign_id)] = map_id
+    session.modified = True
+    init = dict(m)
+    # The raw image key goes to nobody's browser: the page loads the map through map_image(),
+    # which paints fogged areas out for Players. The mask itself is fetched separately.
+    init.pop('image_path', None)
+    init.pop('fog_mask', None)
+    init['image_url'] = url_for('map_image', map_id=map_id)
+    init['fog_active'] = m['fog_mask'] is not None
+    roster = []
+    if g.is_dm:                                             # the members a token can be assigned to
+        db = get_db()
+        init['members'] = [dict(r) for r in db.execute(
+            'SELECT u.id, u.username FROM campaign_members cm JOIN users u ON u.id = cm.user_id '
+            'WHERE cm.campaign_id = ? ORDER BY lower(u.username)', (g.campaign_id,)).fetchall()]
+        db.close()
+    if g.is_dm:                                             # the DM's "Characters" tool; Players never get the roster
+        db = get_db()
+        roster = [dict(r) for r in db.execute('''
+            SELECT c.id, c.name, c.avatar_path, c.is_npc, c.class_key, gr.name AS group_name, gr.color AS group_color
+            FROM characters c LEFT JOIN groups gr ON c.group_id = gr.id
+            WHERE c.is_temp_familiar = 0 AND c.campaign_id = ? ORDER BY lower(c.name) ASC
+        ''', (g.campaign_id,)).fetchall()]
+        db.close()
+    return render_template('map_editor.html', map=init, roster=roster)
 
 
-@app.route('/maps/<int:map_id>/delete', methods=['POST'])
+@app.route('/campaigns/<int:campaign_id>/maps/<int:map_id>/delete', methods=['POST'])
+@campaign_access_required
 def map_delete(map_id):
     db = get_db()
-    m = db.execute('SELECT image_path FROM maps WHERE id = ?', (map_id,)).fetchone()
-    _cleanup_familiar_participants(db, map_id)
+    m = db.execute('SELECT image_path, created_by FROM maps WHERE id = ? AND campaign_id = ?', (map_id, g.campaign_id)).fetchone()
+    if m and not can_delete(m['created_by']):
+        db.close()
+        abort(403)
     if m:
+        _cleanup_familiar_participants(db, map_id)
         delete_upload(m['image_path'])
-    db.execute('DELETE FROM maps WHERE id = ?', (map_id,))
-    db.commit()
+        db.execute('DELETE FROM maps WHERE id = ? AND campaign_id = ?', (map_id, g.campaign_id))
+        db.commit()
     db.close()
-    return redirect(url_for('maps_list'))
+    last_map_by_campaign = session.get('last_map_by_campaign', {})
+    if last_map_by_campaign.get(str(g.campaign_id)) == map_id:
+        last_map_by_campaign.pop(str(g.campaign_id), None)
+        session.modified = True
+    return redirect(url_for('maps_list', browse=1))
 
 
-@app.route('/api/maps/<int:map_id>/settings', methods=['POST'])
+def _map_is_locked(db, map_id):
+    row = db.execute('SELECT locked_for_players FROM maps WHERE id = ?', (map_id,)).fetchone()
+    return bool(row and row['locked_for_players'])
+
+
+def map_edit_allowed(view_func):
+    """Stacks on top of campaign_access_required for every map-mutating
+    route. The DM can always edit; a Player can edit only while the DM
+    hasn't locked this particular map. Enforced here so the "Lock the map
+    for players" toggle actually locks the map, not just the toolbar UI."""
+    @wraps(view_func)
+    def wrapped(*args, **kwargs):
+        if not g.is_dm:
+            db = get_db()
+            locked = _map_is_locked(db, kwargs.get('map_id'))
+            db.close()
+            if locked:
+                abort(403)
+        return view_func(*args, **kwargs)
+    return wrapped
+
+
+@app.route('/campaigns/<int:campaign_id>/api/maps/<int:map_id>/state')
+@campaign_access_required
+def api_map_state(map_id):
+    """Polled by every open map tab so grid settings, the lock, and the
+    battle-link toggle all take effect live instead of only on reload --
+    only the drawings/pins themselves are fetched separately (they already
+    have their own endpoints)."""
+    db = get_db()
+    state = _map_state_payload(db, map_id)
+    db.close()
+    if state is None:
+        abort(404)
+    return jsonify(state)
+
+
+def _map_state_payload(db, map_id):
+    row = db.execute('''
+        SELECT grid_size, grid_color, grid_visible, grid_offset_x, grid_offset_y,
+               snap_to_grid, grid_setup_done, locked_for_players, linked_to_battle,
+               fog_version, (fog_mask IS NOT NULL) AS fog_active
+        FROM maps WHERE id = ? AND campaign_id = ?
+    ''', (map_id, g.campaign_id)).fetchone()
+    return dict(row) if row is not None else None
+
+
+def _map_fog_row(db, map_id):
+    """(raw mask bytes or None, cols, rows, version, image_path, width, height) for a map of this campaign."""
+    m = db.execute('''
+        SELECT fog_mask, fog_cols, fog_rows, fog_version, image_path, image_width, image_height
+        FROM maps WHERE id = ? AND campaign_id = ?
+    ''', (map_id, g.campaign_id)).fetchone()
+    if m is None:
+        return None
+    raw = fog.from_storage(m['fog_mask'], m['fog_cols'], m['fog_rows'])
+    return raw, m['fog_cols'], m['fog_rows'], m['fog_version'], m['image_path'], m['image_width'], m['image_height']
+
+
+@app.route('/campaigns/<int:campaign_id>/maps/<int:map_id>/image')
+@campaign_access_required
+def map_image(map_id):
+    """The map picture. The DM gets the original; a Player gets it with every fogged area painted
+    out on the server, so hidden parts of the map never leave it."""
+    db = get_db()
+    info = _map_fog_row(db, map_id)
+    db.close()
+    if info is None:
+        abort(404)
+    raw, cols, rows, version, image_path, _w, _h = info
+    km = _UPLOAD_KEY_RE.match(image_path or '')
+    data = get_storage().get(UPLOADS, image_path) if km else None
+    if data is None:
+        abort(404)
+    if g.is_dm or raw is None:
+        mimetype = images.EXT_TO_CONTENT_TYPE[km.group(2).lower()]
+    else:
+        try:
+            data, mimetype = fog.composite(data, raw, cols, rows)
+        except Exception:
+            abort(500)      # never fall back to the unmasked image for a Player
+    resp = Response(data, mimetype=mimetype)
+    # Revalidate every time: the URL is the same before and after the DM changes the fog.
+    resp.headers['Cache-Control'] = 'private, no-cache'
+    resp.headers['ETag'] = '"%s-%s-%s"' % (version, 'dm' if g.is_dm else 'pl', hashlib.sha1(image_path.encode()).hexdigest()[:8])
+    resp.headers['X-Content-Type-Options'] = 'nosniff'
+    return resp.make_conditional(request)
+
+
+@app.route('/campaigns/<int:campaign_id>/api/maps/<int:map_id>/fog')
+@campaign_access_required
+def api_map_fog_get(map_id):
+    """The fog mask (what is covered -- exactly what the DM chooses to show everyone)."""
+    db = get_db()
+    info = _map_fog_row(db, map_id)
+    db.close()
+    if info is None:
+        abort(404)
+    raw, cols, rows, version, _p, w, h = info
+    dims = fog.grid_dims(w, h)
+    return jsonify({'version': version, 'cell': fog.CELL, 'cols': dims[0] if dims else 0, 'rows': dims[1] if dims else 0,
+                    'mask': fog.to_client(raw) if raw is not None else None})
+
+
+@app.route('/campaigns/<int:campaign_id>/api/maps/<int:map_id>/fog', methods=['POST'])
+@campaign_access_required
+@dm_required
+def api_map_fog_set(map_id):
+    """DM only. Body: {"fill": true} covers the whole map, {"clear": true} removes all fog,
+    {"mask": "<base64 packed bits>"} replaces the mask (the brush sends this when a stroke ends)."""
+    data = request.get_json(silent=True) or {}
+    db = get_db()
+    info = _map_fog_row(db, map_id)
+    if info is None:
+        db.close()
+        abort(404)
+    w, h = info[5], info[6]
+    dims = fog.grid_dims(w, h)
+    if dims is None:
+        db.close()
+        return jsonify({'error': 'this map cannot have fog'}), 400
+    cols, rows = dims
+    if data.get('clear'):
+        raw = None
+    elif data.get('fill'):
+        raw = fog.all_fogged(cols, rows)
+    else:
+        try:
+            raw = fog.decode_client(data.get('mask'), cols, rows)
+        except ValueError as e:
+            db.close()
+            return jsonify({'error': str(e)}), 400
+        if not fog.any_fogged(raw):
+            raw = None
+    db.execute('UPDATE maps SET fog_mask = ?, fog_cols = ?, fog_rows = ?, fog_version = fog_version + 1 WHERE id = ? AND campaign_id = ?',
+               (fog.to_storage(raw) if raw is not None else None, cols, rows, map_id, g.campaign_id))
+    db.commit()
+    new_version = db.execute('SELECT fog_version FROM maps WHERE id = ?', (map_id,)).fetchone()['fog_version']
+    db.close()
+    return jsonify({'version': new_version, 'active': raw is not None})
+
+
+@app.route('/campaigns/<int:campaign_id>/api/maps/<int:map_id>/settings', methods=['POST'])
+@campaign_access_required
 def api_map_settings(map_id):
     data = request.get_json(force=True)
     db = get_db()
+    # Locking/unlocking the map, and linking it to the battle tracker, are
+    # DM-only actions, regardless of current lock state. Every other
+    # setting follows the normal lock: a Player can't touch grid/canvas
+    # settings on a map the DM has locked.
+    if ('locked_for_players' in data or 'linked_to_battle' in data) and not g.is_dm:
+        db.close()
+        abort(403)
+    if not g.is_dm and _map_is_locked(db, map_id):
+        db.close()
+        abort(403)
     fields = []
     values = []
+    if 'locked_for_players' in data:
+        fields.append('locked_for_players = ?'); values.append(1 if data['locked_for_players'] else 0)
     if 'grid_size' in data:
         fields.append('grid_size = ?'); values.append(max(25, min(100, int(data['grid_size']))))
     if 'grid_offset_x' in data:
@@ -1039,50 +3438,63 @@ def api_map_settings(map_id):
     if 'linked_to_battle' in data:
         new_val = 1 if data['linked_to_battle'] else 0
         if new_val:
-            # Only one map may be linked at a time — unlink any other map
-            # first, cleaning up whatever familiars it added to the battle.
-            others = db.execute('SELECT id FROM maps WHERE linked_to_battle = 1 AND id != ?', (map_id,)).fetchall()
+            # Only one map per campaign may be linked at a time — unlink any
+            # other map in this campaign first, cleaning up whatever
+            # familiars it added to the battle. (Verified per-campaign in
+            # Phase E once more than one campaign actually exists.)
+            others = db.execute(
+                'SELECT id FROM maps WHERE linked_to_battle = 1 AND id != ? AND campaign_id = ?',
+                (map_id, g.campaign_id)
+            ).fetchall()
             for o in others:
                 _cleanup_familiar_participants(db, o['id'])
+                _detach_character_pins(db, o['id'])
                 db.execute('UPDATE maps SET linked_to_battle = 0 WHERE id = ?', (o['id'],))
         else:
             _cleanup_familiar_participants(db, map_id)
+            _detach_character_pins(db, map_id)
         fields.append('linked_to_battle = ?'); values.append(new_val)
     if fields:
         values.append(map_id)
         db.execute(f'UPDATE maps SET {", ".join(fields)} WHERE id = ?', values)
+        if data.get('linked_to_battle'):
+            _reconcile_map_battle(db, map_id)               # merge what is on the map with what is in the battle
         db.commit()
     m = db.execute('SELECT * FROM maps WHERE id = ?', (map_id,)).fetchone()
     db.close()
-    return jsonify(dict(m) if m else {})
-
-
-def _generate_blank_canvas(width, height):
-    """Create a plain white PNG in the maps upload folder and return its relative path."""
-    img = Image.new('RGB', (width, height), color=(255, 255, 255))
-    fname = f"{uuid.uuid4().hex}.png"
-    folder = os.path.join(UPLOAD_DIR, 'maps')
-    os.makedirs(folder, exist_ok=True)
-    img.save(os.path.join(folder, fname), format='PNG')
-    return f"maps/{fname}"
+    out = dict(m) if m else {}
+    out.pop('fog_mask', None)
+    if not g.is_dm:
+        out.pop('image_path', None)   # a Player gets the map only through the fog-aware image route
+    return jsonify(out)
 
 
 # ---- Drawings ----
 
-@app.route('/api/maps/<int:map_id>/drawings')
+@app.route('/campaigns/<int:campaign_id>/api/maps/<int:map_id>/drawings')
+@campaign_access_required
 def api_map_drawings_list(map_id):
     db = get_db()
-    rows = db.execute('SELECT * FROM map_drawings WHERE map_id = ? ORDER BY sort_order, id', (map_id,)).fetchall()
+    result = _map_drawings_payload(db, map_id)
     db.close()
+    return jsonify(result)
+
+
+def _map_drawings_payload(db, map_id):
+    # DM-only drawings never leave the server for a Player (the same redaction pattern as hidden notes).
+    rows = db.execute('SELECT * FROM map_drawings WHERE map_id = ?' + ('' if g.is_dm else ' AND dm_only = 0')
+                      + ' ORDER BY sort_order, id', (map_id,)).fetchall()
     result = []
     for r in rows:
         d = dict(r)
         d['data'] = json.loads(d['data'])
         result.append(d)
-    return jsonify(result)
+    return result
 
 
-@app.route('/api/maps/<int:map_id>/drawings', methods=['POST'])
+@app.route('/campaigns/<int:campaign_id>/api/maps/<int:map_id>/drawings', methods=['POST'])
+@campaign_access_required
+@map_edit_allowed
 def api_map_drawings_add(map_id):
     data = request.get_json(force=True)
     kind = data.get('kind')
@@ -1096,21 +3508,24 @@ def api_map_drawings_add(map_id):
     h = float(data.get('h', 0))
     rotation = float(data.get('rotation', 0))
     locked = 1 if data.get('locked') else 0
+    dm_only = 1 if (g.is_dm and data.get('dm_only')) else 0        # only the DM can hide an object
     if kind not in ('line', 'rect', 'oval', 'pen', 'angle'):
         return jsonify({'error': 'invalid kind'}), 400
     db = get_db()
     max_order = db.execute('SELECT COALESCE(MAX(sort_order), -1) AS m FROM map_drawings WHERE map_id = ?', (map_id,)).fetchone()['m']
     cur = db.execute(
-        '''INSERT INTO map_drawings (map_id, kind, data, cx, cy, w, h, rotation, color, fill, fill_opacity, sort_order, locked)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
-        (map_id, kind, json.dumps(geometry), cx, cy, w, h, rotation, color, fill, fill_opacity, max_order + 1, locked)
+        '''INSERT INTO map_drawings (map_id, kind, data, cx, cy, w, h, rotation, color, fill, fill_opacity, sort_order, locked, dm_only)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+        (map_id, kind, json.dumps(geometry), cx, cy, w, h, rotation, color, fill, fill_opacity, max_order + 1, locked, dm_only)
     )
     db.commit()
     db.close()
     return jsonify({'id': cur.lastrowid})
 
 
-@app.route('/api/maps/<int:map_id>/drawings/<int:drawing_id>/update', methods=['POST'])
+@app.route('/campaigns/<int:campaign_id>/api/maps/<int:map_id>/drawings/<int:drawing_id>/update', methods=['POST'])
+@campaign_access_required
+@map_edit_allowed
 def api_map_drawing_update(map_id, drawing_id):
     data = request.get_json(force=True)
     db = get_db()
@@ -1125,30 +3540,40 @@ def api_map_drawing_update(map_id, drawing_id):
         fields.append('fill = ?'); values.append(1 if data['fill'] else 0)
     if 'locked' in data:
         fields.append('locked = ?'); values.append(1 if data['locked'] else 0)
+    if 'dm_only' in data:
+        if not g.is_dm:
+            db.close()
+            abort(403)
+        fields.append('dm_only = ?'); values.append(1 if data['dm_only'] else 0)
     if 'data' in data:
         fields.append('data = ?'); values.append(json.dumps(data['data']))
     if fields:
         values.append(drawing_id)
         values.append(map_id)
-        db.execute(f'UPDATE map_drawings SET {", ".join(fields)} WHERE id = ? AND map_id = ?', values)
+        # A Player can never touch an object the DM hid, even by guessing its id.
+        db.execute(f'UPDATE map_drawings SET {", ".join(fields)} WHERE id = ? AND map_id = ?' + ('' if g.is_dm else ' AND dm_only = 0'), values)
         db.commit()
     db.close()
     return jsonify({'ok': True})
 
 
-@app.route('/api/maps/<int:map_id>/drawings/<int:drawing_id>/delete', methods=['POST'])
+@app.route('/campaigns/<int:campaign_id>/api/maps/<int:map_id>/drawings/<int:drawing_id>/delete', methods=['POST'])
+@campaign_access_required
+@map_edit_allowed
 def api_map_drawing_delete(map_id, drawing_id):
     db = get_db()
-    db.execute('DELETE FROM map_drawings WHERE id = ? AND map_id = ?', (drawing_id, map_id))
+    db.execute('DELETE FROM map_drawings WHERE id = ? AND map_id = ?' + ('' if g.is_dm else ' AND dm_only = 0'), (drawing_id, map_id))
     db.commit()
     db.close()
     return jsonify({'ok': True})
 
 
-@app.route('/api/maps/<int:map_id>/drawings/clear', methods=['POST'])
+@app.route('/campaigns/<int:campaign_id>/api/maps/<int:map_id>/drawings/clear', methods=['POST'])
+@campaign_access_required
+@map_edit_allowed
 def api_map_drawings_clear(map_id):
     db = get_db()
-    db.execute('DELETE FROM map_drawings WHERE map_id = ?', (map_id,))
+    db.execute('DELETE FROM map_drawings WHERE map_id = ?' + ('' if g.is_dm else ' AND dm_only = 0'), (map_id,))
     db.commit()
     db.close()
     return jsonify({'ok': True})
@@ -1156,57 +3581,119 @@ def api_map_drawings_clear(map_id):
 
 # ---- Pins ----
 
-@app.route('/api/maps/<int:map_id>/pins')
-def api_map_pins_list(map_id):
-    db = get_db()
-    m = db.execute('SELECT * FROM maps WHERE id = ?', (map_id,)).fetchone()
+def _reconcile_map_battle(db, map_id):
+    """While a map is linked to the battle, the two share ONE roster (the caller commits):
+      * a battle row that has no token on the map gets one,
+      * a token that has no battle row yet is added to the battle (adopting an unplaced row of the same
+        character first, so linking a map that already shows the party never doubles anyone),
+      * a token whose battle row was removed from the battle disappears from the map.
+    Tokens of an unlinked map are plain map tokens (participant_id NULL) and are left alone."""
+    parts = db.execute('''
+        SELECT bp.id, bp.character_id FROM battle_participants bp
+        JOIN characters c ON bp.character_id = c.id
+        WHERE c.is_temp_familiar = 0 AND c.campaign_id = ?
+        ORDER BY bp.sort_order ASC, bp.id ASC
+    ''', (g.campaign_id,)).fetchall()
+    valid = {r['id'] for r in parts}
+    pins = db.execute(
+        "SELECT id, character_id, participant_id FROM map_pins WHERE map_id = ? AND pin_type = 'character' ORDER BY id", (map_id,)
+    ).fetchall()
+    pinned = set()
+    unplaced = []
+    for pin in pins:
+        if pin['participant_id'] is None:
+            unplaced.append(pin)
+        elif pin['participant_id'] in valid:
+            pinned.add(pin['participant_id'])
+        else:                                                   # its battle row is gone: removed from the battle
+            db.execute('DELETE FROM map_pins WHERE id = ?', (pin['id'],))
+    max_order = db.execute('SELECT COALESCE(MAX(sort_order), -1) AS m FROM battle_participants').fetchone()['m']
+    for pin in unplaced:
+        char = db.execute('SELECT max_hp FROM characters WHERE id = ? AND campaign_id = ?', (pin['character_id'], g.campaign_id)).fetchone()
+        if char is None:
+            continue
+        pid = next((r['id'] for r in parts if r['character_id'] == pin['character_id'] and r['id'] not in pinned), None)
+        created = pid is None
+        if created:
+            max_order += 1
+            pid = db.execute(
+                'INSERT INTO battle_participants (character_id, current_hp, initiative, is_dead, sort_order) VALUES (?, ?, 0, 0, ?)',
+                (pin['character_id'], char['max_hp'], max_order)).lastrowid
+        won = db.execute(
+            'UPDATE map_pins SET participant_id = ? WHERE id = ? AND participant_id IS NULL '
+            'AND NOT EXISTS (SELECT 1 FROM map_pins x WHERE x.map_id = ? AND x.participant_id = ?)',
+            (pid, pin['id'], map_id, pid)).rowcount == 1
+        if won:
+            pinned.add(pid)
+        elif created:                                           # another request got there first: don't leave a stray row
+            db.execute('DELETE FROM battle_participants WHERE id = ?', (pid,))
+    missing = [r for r in parts if r['id'] not in pinned]
+    for i, r in enumerate(missing):
+        offset = 40 + (i * 30) % 200
+        db.execute(
+            "INSERT INTO map_pins (map_id, pin_type, character_id, participant_id, x, y, scale) VALUES (?, 'character', ?, ?, ?, ?, 1.0) ON CONFLICT DO NOTHING",
+            (map_id, r['character_id'], r['id'], offset, offset))
+
+
+def _map_pins_payload(db, map_id):
+    m = db.execute('SELECT * FROM maps WHERE id = ? AND campaign_id = ?', (map_id, g.campaign_id)).fetchone()
     if m is None:
-        db.close()
-        return jsonify([])
+        return []
 
     if m['linked_to_battle']:
-        # Auto-place a pin for any battle participant that doesn't have one
-        # yet — but never for a familiar's own participant, since a familiar
-        # already has its own prop pin representing it on the map.
-        participants = db.execute('''
-            SELECT bp.id FROM battle_participants bp
-            JOIN characters c ON bp.character_id = c.id
-            WHERE c.is_temp_familiar = 0
-        ''').fetchall()
-        participant_ids = [p['id'] for p in participants]
-        existing = db.execute(
-            "SELECT participant_id FROM map_pins WHERE map_id = ? AND pin_type = 'character'", (map_id,)
-        ).fetchall()
-        existing_ids = {e['participant_id'] for e in existing}
-        new_ids = [pid for pid in participant_ids if pid not in existing_ids]
-        for i, participant_id in enumerate(new_ids):
-            offset = 40 + (i * 30) % 200
-            db.execute(
-                "INSERT INTO map_pins (map_id, pin_type, participant_id, x, y, scale) VALUES (?, 'character', ?, ?, ?, 1.0)",
-                (map_id, participant_id, offset, offset)
-            )
-        # Drop pins for participants no longer in the current battle
-        if participant_ids:
-            placeholders = ','.join('?' * len(participant_ids))
-            db.execute(
-                f"DELETE FROM map_pins WHERE map_id = ? AND pin_type = 'character' AND participant_id NOT IN ({placeholders})",
-                [map_id] + participant_ids
-            )
-        else:
-            db.execute("DELETE FROM map_pins WHERE map_id = ? AND pin_type = 'character'", (map_id,))
+        _reconcile_map_battle(db, map_id)
         db.commit()
 
-    rows = db.execute('SELECT * FROM map_pins WHERE map_id = ?', (map_id,)).fetchall()
-    # Reuse the battle tracker's own duplicate-numbering (e.g. "Goblin #1",
-    # "Goblin #2") so character pins on the map match the battle menu exactly.
+    rows = [dict(r) for r in db.execute('SELECT * FROM map_pins WHERE map_id = ?' + ('' if g.is_dm else ' AND dm_only = 0')
+                                        + ' ORDER BY id', (map_id,)).fetchall()]
+    # Everything a token shows comes from its character (and, if it has one, its battle row), fetched in two queries.
+    char_ids = sorted({r['character_id'] for r in rows if r['pin_type'] == 'character' and r['character_id']})
+    chars = {}
+    if char_ids:
+        marks = ','.join('?' * len(char_ids))
+        for c in db.execute(f'''
+            SELECT c.id AS character_id, c.name AS char_name, c.avatar_path, c.max_hp AS char_max_hp, c.is_npc,
+                   c.is_temp_familiar, c.class_key, g.color AS group_color
+            FROM characters c LEFT JOIN groups g ON c.group_id = g.id
+            WHERE c.campaign_id = ? AND c.id IN ({marks})
+        ''', [g.campaign_id] + char_ids).fetchall():
+            chars[c['character_id']] = dict(c)
+    # Reuse the battle tracker's own duplicate-numbering ("Goblin #1", "Goblin #2") so linked tokens match the battle menu.
     battle_display_names = {r['id']: r['display_name'] for r in _battle_rows(db)}
-    result = []
+    # Tokens with no battle row number their own duplicates, in the order they were placed.
+    plain_total, plain_seen = {}, {}
     for r in rows:
-        p = dict(r)
-        if p['pin_type'] == 'character' and p['participant_id']:
+        if r['pin_type'] == 'character' and r['participant_id'] is None:
+            plain_total[r['character_id']] = plain_total.get(r['character_id'], 0) + 1
+    result = []
+    for p in rows:
+        if p['pin_type'] == 'character':
+            c = chars.get(p['character_id'])
+            if c is None:
+                continue
+            p.update(c)
+            live = None
+            if p['participant_id']:
+                live = db.execute('SELECT current_hp, is_dead FROM battle_participants WHERE id = ?', (p['participant_id'],)).fetchone()
+            if live is not None:
+                p['current_hp'], p['is_dead'] = live['current_hp'], live['is_dead']
+                p['char_name'] = battle_display_names.get(p['participant_id'], p['char_name'])
+            else:
+                p['current_hp'], p['is_dead'] = None, 0
+                if plain_total.get(p['character_id'], 0) > 1:
+                    plain_seen[p['character_id']] = plain_seen.get(p['character_id'], 0) + 1
+                    p['char_name'] = f"{p['char_name']} #{plain_seen[p['character_id']]}"
+            if not g.is_dm and p['is_npc']:
+                p['hidden_stats'] = True
+                p['current_hp'] = None
+                p['char_max_hp'] = None
+                p['class_key'] = None
+        elif p['participant_id']:
+            # A prop pin with a participant_id is a familiar wired into the battle tracker -- fetch its live
+            # is_npc/HP too, so a familiar the DM has marked as an NPC gets the same PC/NPC-aware treatment.
             live = db.execute('''
                 SELECT bp.current_hp, bp.is_dead, c.id AS character_id, c.name AS char_name, c.avatar_path,
-                       c.max_hp AS char_max_hp, g.color AS group_color
+                       c.max_hp AS char_max_hp, c.is_npc, c.is_temp_familiar, c.class_key, g.color AS group_color
                 FROM battle_participants bp
                 JOIN characters c ON bp.character_id = c.id
                 LEFT JOIN groups g ON c.group_id = g.id
@@ -1216,44 +3703,170 @@ def api_map_pins_list(map_id):
                 continue
             p.update(dict(live))
             p['char_name'] = battle_display_names.get(p['participant_id'], p['char_name'])
+            if not g.is_dm and p['is_npc']:
+                p['hidden_stats'] = True
+                p['current_hp'] = None
+                p['char_max_hp'] = None
+                p['class_key'] = None
         result.append(p)
+    owner_ids = sorted({p['owner_user_id'] for p in result if p.get('owner_user_id') is not None})
+    owner_names = {}
+    if owner_ids:
+        marks = ','.join('?' * len(owner_ids))
+        owner_names = {u['id']: u['username'] for u in db.execute(
+            f'SELECT id, username FROM users WHERE id IN ({marks})', owner_ids).fetchall()}
+    me = session.get('user_id')
+    for p in result:                                        # the client greys out what this person may not move
+        p['owner_name'] = owner_names.get(p.get('owner_user_id'))
+        p['can_move'] = bool(g.is_dm or (not m['locked_for_players'] and p.get('owner_user_id') is not None
+                                         and p['owner_user_id'] == me))
+    return result
+
+
+@app.route('/campaigns/<int:campaign_id>/api/maps/<int:map_id>/pins')
+@campaign_access_required
+def api_map_pins_list(map_id):
+    db = get_db()
+    result = _map_pins_payload(db, map_id)
     db.close()
     return jsonify(result)
 
 
-@app.route('/api/maps/<int:map_id>/pins', methods=['POST'])
+@app.route('/campaigns/<int:campaign_id>/api/maps/<int:map_id>/sync')
+@campaign_access_required
+def api_map_sync(map_id):
+    """One request instead of three: the map editor's live refresh needs the grid/lock
+    state, the drawings and the pins.
+    Serving them together means one serverless invocation and one database connection
+    per refresh instead of three."""
+    db = get_db()
+    state = _map_state_payload(db, map_id)
+    if state is None:
+        db.close()
+        abort(404)
+    drawings = _map_drawings_payload(db, map_id)
+    pins = _map_pins_payload(db, map_id)
+    db.close()
+    return jsonify({'state': state, 'drawings': drawings, 'pins': pins})
+
+
+# Pins can be added by any Player while a map is unlocked, so everything they store must be a known value or plain
+# bounded text: it later reaches other members' browsers (the DM's included) through the map and battle screens.
+PIN_ICON_KEYS = frozenset(os.path.splitext(n)[0] for n in os.listdir(os.path.join(app.static_folder, 'icons', 'pins')) if n.endswith('.svg'))
+PIN_NAME_MAX = 80
+
+
+def _pin_name(value):
+    """A pin / familiar name: None or bounded plain text. Raises ValueError for anything else."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError('name')
+    value = ''.join(ch for ch in value if ch.isprintable()).strip()
+    if len(value) > PIN_NAME_MAX:
+        raise ValueError('name')
+    return value or None
+
+
+def _pin_owned_by_me(db, map_id, pin_id):
+    """Token ownership: the DM may touch any token; a Player only the ones the DM attached to them (or that they
+    placed themselves).  Returns the pin row, or None when there is no such token on this map."""
+    return db.execute('SELECT owner_user_id FROM map_pins WHERE id = ? AND map_id = ?' + ('' if g.is_dm else ' AND dm_only = 0'),
+                      (pin_id, map_id)).fetchone()
+
+
+def _may_move_pin(pin_row):
+    return bool(g.is_dm or (pin_row is not None and pin_row['owner_user_id'] is not None
+                            and pin_row['owner_user_id'] == session.get('user_id')))
+
+
+@app.route('/campaigns/<int:campaign_id>/api/maps/<int:map_id>/pins', methods=['POST'])
+@campaign_access_required
+@map_edit_allowed
 def api_map_pins_add(map_id):
     data = request.get_json(force=True)
     pin_type = data.get('pin_type', 'prop')
     icon_key = data.get('icon_key')
-    custom_name = data.get('custom_name')
+    character_id = None
+    if pin_type == 'character':                             # only the DM puts characters on the map
+        if not g.is_dm:
+            abort(403)
+        icon_key = None
+        try:
+            character_id = int(data.get('character_id'))
+        except (TypeError, ValueError):
+            return jsonify({'error': 'Unknown character.'}), 400
+    elif pin_type != 'prop':
+        return jsonify({'error': 'Unknown pin type.'}), 400
+    if icon_key is not None and icon_key not in PIN_ICON_KEYS:
+        return jsonify({'error': 'Unknown pin icon.'}), 400
+    try:
+        custom_name = _pin_name(data.get('custom_name'))
+    except ValueError:
+        return jsonify({'error': 'Pin names must be plain text of at most %d characters.' % PIN_NAME_MAX}), 400
     x = float(data.get('x', 0))
     y = float(data.get('y', 0))
     scale = float(data.get('scale', 1.0))
     rotation = float(data.get('rotation', 0))
     locked = 1 if data.get('locked') else 0
+    dm_only = 1 if (g.is_dm and data.get('dm_only')) else 0        # only the DM can hide a token
     db = get_db()
     participant_id = None
-    if pin_type == 'prop':
-        m = db.execute('SELECT linked_to_battle FROM maps WHERE id = ?', (map_id,)).fetchone()
-        if m and m['linked_to_battle']:
-            participant_id = _create_familiar_participant(db, icon_key, custom_name)
+    m = db.execute('SELECT linked_to_battle FROM maps WHERE id = ?', (map_id,)).fetchone()
+    linked = bool(m and m['linked_to_battle'])
+    if pin_type == 'character':
+        if db.execute('SELECT 1 FROM characters WHERE id = ? AND campaign_id = ? AND is_temp_familiar = 0',
+                      (character_id, g.campaign_id)).fetchone() is None:
+            db.close()
+            return jsonify({'error': 'Character not found.'}), 404
+    elif linked:
+        participant_id = _create_familiar_participant(db, icon_key, custom_name)
     cur = db.execute(
-        "INSERT INTO map_pins (map_id, pin_type, icon_key, custom_name, x, y, scale, rotation, locked, participant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (map_id, pin_type, icon_key, custom_name, x, y, scale, rotation, locked, participant_id)
+        "INSERT INTO map_pins (map_id, pin_type, icon_key, custom_name, x, y, scale, rotation, locked, participant_id, character_id, owner_user_id, dm_only) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        # A marker a Player places is theirs to move; everything the DM places starts out DM-only until assigned.
+        (map_id, pin_type, icon_key, custom_name if pin_type == 'prop' else None, x, y, scale, rotation, locked, participant_id, character_id,
+         None if g.is_dm else session['user_id'], dm_only)
     )
-    db.commit()
     new_id = cur.lastrowid
+    if pin_type == 'character' and linked:
+        _reconcile_map_battle(db, map_id)                   # the new token joins the battle straight away
+        row = db.execute('SELECT participant_id FROM map_pins WHERE id = ?', (new_id,)).fetchone()
+        participant_id = row['participant_id'] if row else None
+    db.commit()
     db.close()
     return jsonify({'id': new_id, 'participant_id': participant_id})
 
 
-@app.route('/api/maps/<int:map_id>/pins/<int:pin_id>/update', methods=['POST'])
+@app.route('/campaigns/<int:campaign_id>/api/maps/<int:map_id>/pins/<int:pin_id>/update', methods=['POST'])
+@campaign_access_required
+@map_edit_allowed
 def api_map_pin_update(map_id, pin_id):
     data = request.get_json(force=True)
     db = get_db()
+    if not g.is_dm and not _may_move_pin(_pin_owned_by_me(db, map_id, pin_id)):
+        db.close()
+        abort(403)                                          # a Player moves only the tokens assigned to them
     fields = []
     values = []
+    if 'owner_user_id' in data:
+        # Who a token is attached to is the DM's call alone, and only a member of this campaign can hold one.
+        if not g.is_dm:
+            db.close()
+            abort(403)
+        new_owner = data['owner_user_id']
+        if new_owner in (None, ''):
+            new_owner = None
+        else:
+            try:
+                new_owner = int(new_owner)
+            except (TypeError, ValueError):
+                db.close()
+                return jsonify({'error': 'Unknown member.'}), 400
+            if db.execute('SELECT 1 FROM campaign_members WHERE campaign_id = ? AND user_id = ?',
+                          (g.campaign_id, new_owner)).fetchone() is None:
+                db.close()
+                return jsonify({'error': 'That person is not a member of this campaign.'}), 400
+        fields.append('owner_user_id = ?'); values.append(new_owner)
     if 'x' in data:
         fields.append('x = ?'); values.append(float(data['x']))
     if 'y' in data:
@@ -1264,15 +3877,38 @@ def api_map_pin_update(map_id, pin_id):
         fields.append('rotation = ?'); values.append(float(data['rotation']))
     if 'locked' in data:
         fields.append('locked = ?'); values.append(1 if data['locked'] else 0)
+    if 'dm_only' in data:
+        if not g.is_dm:
+            db.close()
+            abort(403)
+        fields.append('dm_only = ?'); values.append(1 if data['dm_only'] else 0)
     if 'custom_name' in data:
-        fields.append('custom_name = ?'); values.append(data['custom_name'])
+        try:
+            new_custom_name = _pin_name(data['custom_name'])
+        except ValueError:
+            db.close()
+            return jsonify({'error': 'Pin names must be plain text of at most %d characters.' % PIN_NAME_MAX}), 400
+        fields.append('custom_name = ?'); values.append(new_custom_name)
         # Keep a familiar's battle-tracker name in sync with its pin name.
         pin_row = db.execute('SELECT participant_id, icon_key FROM map_pins WHERE id = ? AND map_id = ?', (pin_id, map_id)).fetchone()
         if pin_row and pin_row['participant_id']:
-            new_name = data['custom_name'] or (pin_row['icon_key'] or 'familiar').capitalize()
+            new_name = new_custom_name or (pin_row['icon_key'] or 'familiar').capitalize()
             char_row = db.execute('SELECT character_id FROM battle_participants WHERE id = ?', (pin_row['participant_id'],)).fetchone()
             if char_row:
                 db.execute('UPDATE characters SET name = ? WHERE id = ?', (new_name, char_row['character_id']))
+    if 'is_npc' in data:
+        # Whether a familiar counts as a PC or an NPC (and therefore whether
+        # its stats get hidden from Players) is the DM's call alone.
+        if not g.is_dm:
+            db.close()
+            abort(403)
+        pin_row = db.execute('SELECT participant_id FROM map_pins WHERE id = ? AND map_id = ?', (pin_id, map_id)).fetchone()
+        if pin_row and pin_row['participant_id']:
+            char_row = db.execute('SELECT character_id FROM battle_participants WHERE id = ?', (pin_row['participant_id'],)).fetchone()
+            if char_row:
+                db.execute('UPDATE characters SET is_npc = ? WHERE id = ? AND is_temp_familiar = 1',
+                           (1 if data['is_npc'] else 0, char_row['character_id']))
+                db.commit()
     if fields:
         values.append(pin_id)
         values.append(map_id)
@@ -1282,11 +3918,24 @@ def api_map_pin_update(map_id, pin_id):
     return jsonify({'ok': True})
 
 
-@app.route('/api/maps/<int:map_id>/pins/<int:pin_id>/delete', methods=['POST'])
+@app.route('/campaigns/<int:campaign_id>/api/maps/<int:map_id>/pins/<int:pin_id>/delete', methods=['POST'])
+@campaign_access_required
+@map_edit_allowed
 def api_map_pin_delete(map_id, pin_id):
     db = get_db()
-    pin = db.execute('SELECT participant_id FROM map_pins WHERE id = ? AND map_id = ?', (pin_id, map_id)).fetchone()
-    if pin and pin['participant_id']:
+    pin = db.execute('SELECT participant_id, pin_type, owner_user_id, dm_only FROM map_pins WHERE id = ? AND map_id = ?', (pin_id, map_id)).fetchone()
+    if pin and not g.is_dm and (pin['dm_only'] or not _may_move_pin(pin)):
+        db.close()
+        abort(403)
+    if pin and pin['pin_type'] == 'character':
+        # Taking a character off a linked map takes them out of the battle too, so it is the DM's call alone.
+        if not g.is_dm:
+            db.close()
+            abort(403)
+        m = db.execute('SELECT linked_to_battle FROM maps WHERE id = ?', (map_id,)).fetchone()
+        if pin['participant_id'] and m and m['linked_to_battle']:
+            _remove_participant(db, pin['participant_id'])
+    elif pin and pin['participant_id']:
         char_row = db.execute('SELECT character_id FROM battle_participants WHERE id = ?', (pin['participant_id'],)).fetchone()
         if char_row:
             db.execute('DELETE FROM characters WHERE id = ? AND is_temp_familiar = 1', (char_row['character_id'],))

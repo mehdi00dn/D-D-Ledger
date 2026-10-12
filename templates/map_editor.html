@@ -6,23 +6,37 @@
 {% block content %}
 <div class="page-header">
   <div>
-    <p class="page-eyebrow">The Terrain</p>
     <h1 class="page-title">{{ map.name }}</h1>
   </div>
-  <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+  <div class="map-head-actions">
+    {% if g.is_dm %}
+    <label class="toggle-switch">
+      <input type="checkbox" id="lock-map-checkbox" {{ 'checked' if map.locked_for_players else '' }}>
+      <span class="toggle-switch-track"></span>
+      <span class="toggle-switch-label">Lock map for players</span>
+    </label>
+    {% endif %}
+    {% if g.is_dm %}
     <label class="toggle-switch">
       <input type="checkbox" id="link-battle-checkbox" {{ 'checked' if map.linked_to_battle else '' }}>
       <span class="toggle-switch-track"></span>
       <span class="toggle-switch-label">Link to current battle</span>
     </label>
-    <a href="{{ url_for('maps_list') }}" class="btn btn-ghost">{{ icon('arrow-left') }} Back to maps</a>
+    {% endif %}
+    <a href="{{ url_for('maps_list', browse=1) }}" class="btn btn-ghost map-back-btn">{{ icon('arrow-left') }} <span>Back to maps</span></a>
   </div>
 </div>
 
-<div class="map-content-area" id="map-content-area">
+<div class="map-content-area {{ 'map-readonly' if map.locked_for_players and not g.is_dm else '' }}" id="map-content-area">
 <div class="map-toolbar-sentinel" id="map-toolbar-sentinel"></div>
 <div class="map-toolbar" id="map-toolbar">
-  <div class="map-tool-group">
+  {% if not g.is_dm %}
+  <div class="map-locked-inline" id="map-locked-banner" {{ '' if map.locked_for_players else 'hidden' }}>{{ icon('lock') }} The DM has locked this map — you can look, but not edit.</div>
+  {% endif %}
+  <button type="button" class="btn btn-ghost btn-sm map-toolbar-toggle" id="map-toolbar-toggle" aria-expanded="false" aria-controls="map-toolbar">
+    <span class="map-toolbar-toggle-icon" id="map-toolbar-toggle-icon" aria-hidden="true"></span> Tools {{ icon('chevron-down') }}
+  </button>
+  <div class="map-tool-group map-tool-group--more">
     <button type="button" class="map-tool-btn active" data-tool="select" title="Select / drag pins (V)">{{ icon('cursor') }}</button>
 
     <div class="tool-flyout" id="shapes-flyout" data-flyout-group="shapes">
@@ -58,8 +72,40 @@
       </div></div>
     </div>
 
+    {% if g.is_dm %}
+    <div class="tool-flyout" id="characters-flyout" data-flyout-group="characters">
+      <button type="button" class="map-tool-btn flyout-trigger" id="characters-trigger" data-flyout-trigger title="Place characters on the map">
+        {{ icon('user') }}
+      </button>
+      <div class="tool-flyout-menu"><div class="tool-flyout-menu-inner roster-menu">
+        <label class="roster-search">{{ icon('search') }}<input type="text" id="roster-search" placeholder="Find a character" autocomplete="off" aria-label="Find a character"></label>
+        <div class="roster-list" id="roster-list"></div>
+        <p class="roster-foot" id="roster-foot">Drag someone onto the map, or pick them and click where they go. Place the same character again for more copies.</p>
+      </div></div>
+    </div>
+    {% endif %}
+
     <button type="button" class="map-tool-btn" data-tool="eraser" title="Eraser: click a shape or pin to delete it (E)">{{ icon('eraser') }}</button>
+    {% if g.is_dm %}
+    <div class="tool-flyout" id="fog-flyout" data-flyout-group="fog">
+      <button type="button" class="map-tool-btn flyout-trigger" data-flyout-trigger title="Fog of war">
+        {{ icon('cloud-plus') }}
+      </button>
+      <div class="tool-flyout-menu"><div class="tool-flyout-menu-inner">
+        <button type="button" class="map-tool-btn" data-tool="fog-add" title="Add fog: paint fog onto the map">{{ icon('cloud-plus') }}</button>
+        <button type="button" class="map-tool-btn" data-tool="fog-erase" title="Erase fog: paint it away">{{ icon('cloud-minus') }}</button>
+      </div></div>
+    </div>
+    {% endif %}
   </div>
+
+  {% if g.is_dm %}
+  <div class="map-tool-group" id="fog-options-group" hidden>
+    <label class="grid-size-label" for="fog-brush-size">Brush</label>
+    <input type="range" id="fog-brush-size" min="20" max="400" step="10" value="100" title="Brush size">
+    <span class="map-setup-value" id="fog-brush-value">100px</span>
+  </div>
+  {% endif %}
 
   <div class="map-tool-group">
     <button type="button" class="btn-icon" id="undo-btn" title="Undo (Ctrl+Z)" disabled>{{ icon('undo') }}</button>
@@ -85,12 +131,16 @@
     <input type="range" id="fill-opacity" min="0" max="95" value="25" title="Fill opacity (0 = no fill)">
   </div>
 
-  <div class="map-tool-group">
+  <div class="map-tool-group map-tool-group--more">
     <button type="button" class="btn btn-ghost btn-sm" id="clear-drawings-btn">{{ icon('trash-2') }} Clear Drawings</button>
   </div>
 
-  <div class="map-tool-group">
+  <div class="map-tool-group map-tool-group--more">
     <button type="button" class="btn-icon" id="grid-settings-btn" title="Grid &amp; canvas settings">{{ icon('settings') }}</button>
+    {% if g.is_dm %}<button type="button" class="btn-icon new-hidden-toggle" id="new-hidden-toggle" aria-pressed="false" title="New drawings and tokens are visible to players. Click to start them hidden">{{ icon('eye-off') }}</button>{% endif %}
+  </div>
+
+  <div class="map-tool-group map-tool-group-persistent">
     <button type="button" class="btn btn-ghost btn-sm" id="zoom-reset-btn" title="Reset zoom to 100%">Reset Zoom</button>
     <span class="map-setup-value" id="zoom-level-label">100%</span>
     <span class="hint-text" id="hold-space-hint" style="margin:0;">Hold Space to pan</span>
@@ -100,20 +150,32 @@
 <div class="map-stage-wrap" id="map-stage-wrap" data-natural-width="{{ map.image_width }}" data-natural-height="{{ map.image_height }}" style="aspect-ratio: {{ map.image_width or 16 }} / {{ map.image_height or 9 }};">
   <div class="map-stage-inner" id="map-stage-inner">
     <canvas id="map-canvas"></canvas>
+    <div id="map-fog-layer" class="map-fog-layer" hidden
+         data-lottie-lib="{{ url_for('static', filename='vendor/lottie_light_canvas.min.js') }}"
+         data-smoke-json="{{ url_for('static', filename='fog/fog-smoke.json') }}"><div class="map-fog-fill"></div><div class="map-fog-clouds"><canvas class="map-fog-smoke" width="640" height="360"></canvas></div></div>
     <div id="map-pin-layer"></div>
+    {% if g.is_dm %}<div id="fog-brush-ring" class="fog-brush-ring" hidden></div>{% endif %}
     <div id="angle-labels-layer"></div>
     <!-- Pin action bubble shown when a pin is selected -->
     <div class="pin-rename-box" id="pin-rename-box" hidden>
       <input type="text" id="pin-rename-input" maxlength="40" placeholder="Name this marker">
     </div>
 
-    <div class="pin-action-bubble" id="pin-action-bubble" hidden>
-      <button type="button" class="btn-icon" id="pin-view-btn" title="View details">{{ icon('images') }}</button>
-      <button type="button" class="btn-icon" id="pin-rename-btn" title="Rename">{{ icon('pencil') }}</button>
-      <button type="button" class="btn-icon" id="pin-resize-btn" title="Hold and drag to resize">{{ icon('resize') }}</button>
-      <button type="button" class="btn-icon" id="pin-rotate-btn" title="Hold and drag to rotate">{{ icon('rotate') }}</button>
-      <button type="button" class="btn-icon" id="pin-lock-btn" title="Lock in place">{{ icon('lock') }}</button>
-      <button type="button" class="btn-icon btn-icon-danger" id="pin-delete-btn" title="Delete">{{ icon('trash-2') }}</button>
+    <div class="pin-radial" id="pin-action-bubble" hidden>
+      <button type="button" class="pin-radial-btn" id="pin-view-btn" title="View details">{{ icon('images') }}</button>
+      {% if g.is_dm %}
+      <div class="pin-owner-wrap" id="pin-owner-wrap">
+        <button type="button" class="pin-radial-btn" id="pin-owner-btn" title="Assign to a player" aria-haspopup="true" aria-expanded="false">{{ icon('user') }}</button>
+        <div class="pin-owner-menu" id="pin-owner-menu" role="menu" hidden></div>
+      </div>
+      <button type="button" class="pin-radial-btn pin-pc-npc-toggle" id="pin-pc-npc-toggle" title="Toggle between PC and NPC">PC</button>
+      {% endif %}
+      <button type="button" class="pin-radial-btn" id="pin-rename-btn" title="Rename">{{ icon('pencil') }}</button>
+      <button type="button" class="pin-radial-btn" id="pin-resize-btn" title="Hold and drag to resize">{{ icon('resize') }}</button>
+      <button type="button" class="pin-radial-btn" id="pin-rotate-btn" title="Hold and drag to rotate">{{ icon('rotate') }}</button>
+      {% if g.is_dm %}<button type="button" class="pin-radial-btn pin-hide-btn" id="pin-hide-btn" title="Hide from players" aria-pressed="false">{{ icon('eye-off') }}</button>{% endif %}
+      <button type="button" class="pin-radial-btn" id="pin-lock-btn" title="Lock in place">{{ icon('lock') }}</button>
+      <button type="button" class="pin-radial-btn pin-radial-danger" id="pin-delete-btn" title="Delete">{{ icon('trash-2') }}</button>
     </div>
 
     <!-- Shape action bubble shown when a drawn shape is selected -->
@@ -121,6 +183,7 @@
       <button type="button" class="btn-icon" id="shape-resize-toggle" title="Toggle resize handles">{{ icon('resize') }}</button>
       <button type="button" class="btn-icon" id="shape-rotate-toggle" title="Toggle rotate handle">{{ icon('rotate') }}</button>
       <button type="button" class="btn-icon" id="shape-angle-toggle" title="Toggle angle handles (widen/narrow the cone)" hidden>{{ icon('angle-tool') }}</button>
+      {% if g.is_dm %}<button type="button" class="btn-icon shape-hide-btn" id="shape-hide-btn" title="Hide from players" aria-pressed="false">{{ icon('eye-off') }}</button>{% endif %}
       <button type="button" class="btn-icon" id="shape-lock-btn" title="Lock in place">{{ icon('lock') }}</button>
       <button type="button" class="btn-icon btn-icon-danger" id="shape-delete-btn" title="Delete">{{ icon('trash-2') }}</button>
     </div>
@@ -130,6 +193,10 @@
 
 <div class="modifier-hint" id="modifier-hint" hidden>
   <strong>Shift</strong> draw/resize from center &middot; <strong>Alt</strong> lock square/circle (45&deg; snap for lines)
+</div>
+
+<div class="modifier-hint" id="place-hint" hidden>
+  Placing <strong id="place-hint-name"></strong> &middot; click the map to drop &middot; <strong>Esc</strong> to stop
 </div>
 
 <div class="modifier-hint" id="nav-hint" hidden>
@@ -168,6 +235,12 @@
         <input type="checkbox" id="setup-snap-grid" {{ 'checked' if map.snap_to_grid else '' }}>
         Snap pins to grid
       </label>
+      {% if g.is_dm %}
+      <label class="field-checkbox" title="Covers the whole map with fog, or wipes all of it. Takes effect immediately.">
+        <input type="checkbox" id="setup-fog-toggle">
+        Fog of war (cover the whole map)
+      </label>
+      {% endif %}
       <button type="button" class="btn btn-primary" id="setup-confirm-btn">{{ icon('check') }} Confirm</button>
     </div>
   </div>
@@ -188,5 +261,8 @@
 {% endblock %}
 
 {% block extra_scripts %}
+{% if g.is_dm %}<script id="map-roster-data" type="application/json">{{ roster | tojson }}</script>{% endif %}
+<script src="{{ url_for('static', filename='js/map-fog.js') }}"></script>
+<script src="{{ url_for('static', filename='js/map-live.js') }}"></script>
 <script src="{{ url_for('static', filename='js/map.js') }}"></script>
 {% endblock %}

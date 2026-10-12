@@ -3,8 +3,11 @@
 (function () {
   const root = document.getElementById('battle-root');
   const allCharacters = JSON.parse(document.getElementById('characters-data').textContent || '[]');
+  const isDM = !!window.IS_DM;
   let participants = [];
-  let sortMode = 'initiative';
+  // Players can't sort by initiative -- they can't see the numbers anyway,
+  // and the DM-only toggle for it isn't even rendered for them.
+  let sortMode = isDM ? 'initiative' : 'group';
 
   const emptyTemplate = document.getElementById('empty-battle-template');
 
@@ -21,71 +24,162 @@
 
   function avatarMarkup(p) {
     if (p.is_temp_familiar) {
-      return `<img src="/static/icons/pins/${p.familiar_icon_key || 'paw'}.svg" alt="${escapeHtml(p.char_name)}" class="familiar-avatar-icon">`;
+      return `<img src="/static/icons/pins/${escapeHtml(p.familiar_icon_key || 'paw')}.svg" alt="${escapeHtml(p.char_name)}" class="familiar-avatar-icon">`;
     }
     if (p.avatar_path) {
-      return `<img src="/uploads/${p.avatar_path}" alt="${escapeHtml(p.char_name)}">`;
+      return `<img src="/uploads/${escapeHtml(p.avatar_path)}" alt="${escapeHtml(p.char_name)}">`;
     }
     return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 20c1.2-4 4-6 7.5-6s6.3 2 7.5 6"/></svg>`;
   }
 
+  // Escapes text for BOTH element content and quoted attribute values (the old textContent/innerHTML trick left " and '
+  // alone, so a name like  " onmouseover="...  could break out of an attribute).
   function escapeHtml(str) {
-    const div = document.createElement('div');
-    div.textContent = str == null ? '' : String(str);
-    return div.innerHTML;
+    return (str == null ? '' : String(str)).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  }
+
+  // Colours end up inside style="..." attributes: only hex colours and var(--token) get through.
+  function safeColor(value, fallback) {
+    return typeof value === 'string' && (/^#[0-9a-fA-F]{3,8}$/.test(value) || /^var\(--[a-z-]+\)$/.test(value)) ? value : fallback;
+  }
+
+  // ---- Conditions (DL-41) ----
+  const CONDITIONS = JSON.parse((document.getElementById('conditions-data') || { textContent: '[]' }).textContent);
+  const CONDITION_LABEL = Object.fromEntries(CONDITIONS.map((c) => [c.key, c.label]));
+  const MAX_CUSTOM = 3;          // keep in step with MAX_CUSTOM_CONDITIONS / CUSTOM_CONDITION_MAX_LEN in app.py
+  const CUSTOM_MAX_LEN = 24;
+  const condCustomHint = document.getElementById('custom-cond-hint');
+
+  const condIcon = (key, cls) => `<svg class="cond-icon ${escapeHtml(cls || '')}" aria-hidden="true"><use href="/static/icons/conditions.svg#${escapeHtml(key)}"></use></svg>`;
+
+  // Chips only animate in when they are genuinely new: the list re-renders on every refresh, so we remember what was
+  // already on screen (condSeen) and flag the difference. The first render seeds the set without animating.
+  let condSeen = null;
+  let condNow = new Set();
+
+  function conditionChips(p) {
+    const list = (p.conditions || []).filter((k) => CONDITION_LABEL[k]);
+    const customs = p.custom_conditions || [];
+    const chip = (id, cls, icon, name, removeAttrs) => {
+      condNow.add(id);
+      const isNew = condSeen && !condSeen.has(id);
+      // The icon and the DM's "x" share one slot, so hovering swaps them in place and the chip never changes size.
+      if (icon === 'custom') {   // custom conditions carry no icon: the DM's "x" sits in reserved right padding instead
+        const x = isDM ? `<button type="button" class="cond-x cond-x-end" ${removeAttrs} title="Remove ${escapeHtml(name)}" aria-label="Remove ${escapeHtml(name)}"></button>` : '';
+        return `<span class="cond-chip ${cls}${isDM ? ' has-x' : ''}${isNew ? ' is-new' : ''}"><span class="cond-name">${escapeHtml(name)}</span>${x}</span>`;
+      }
+      const slot = isDM
+        ? `<span class="cond-slot">${condIcon(icon)}<button type="button" class="cond-x" ${removeAttrs} title="Remove ${escapeHtml(name)}" aria-label="Remove ${escapeHtml(name)}"></button></span>`
+        : `<span class="cond-slot">${condIcon(icon)}</span>`;
+      return `<span class="cond-chip ${cls}${isNew ? ' is-new' : ''}">${slot}<span class="cond-name">${escapeHtml(name)}</span></span>`;
+    };
+    const chips = list.map((k) => chip(`${p.id}:s:${k}`, `cond-${escapeHtml(k)}`, k, CONDITION_LABEL[k], `data-action="cond-remove" data-cond="${escapeHtml(k)}"`)).join('')
+      + customs.map((n, i) => chip(`${p.id}:c:${n}`, 'cond-custom', 'custom', n, `data-action="cond-remove" data-chip-custom="${i}"`)).join('');
+    const addBtn = isDM
+      ? `<button type="button" class="cond-add" data-action="conditions" title="Conditions" aria-label="Conditions for ${escapeHtml(p.display_name)}">${ICONS.heart}${(list.length || customs.length) ? '' : '<span>Conditions</span>'}</button>`
+      : '';
+    return (chips || addBtn) ? `<div class="cond-row">${chips}${addBtn}</div>` : '';
   }
 
   function rowMarkup(p) {
-    const pct = hpPercent(p);
+    const hidden = !!p.hidden_stats; // enemy stats redacted server-side for Players
+    const pct = hidden ? 0 : hpPercent(p);
     const dead = !!p.is_dead;
-    const showDiedBtn = p.current_hp <= 0 && !dead;
-    const groupDot = p.group_color ? `<span class="group-dot" style="background:${p.group_color}"></span>` : '';
+    const showDiedBtn = isDM && !hidden && p.current_hp <= 0 && !dead;
+    const groupDot = p.group_color ? `<span class="group-dot" style="background:${safeColor(p.group_color, '#c9a24b')}"></span>` : '';
     const tempHp = p.temp_hp || 0;
     const tempPct = p.char_max_hp ? (tempHp / p.char_max_hp) * 100 : 0;
     const tempBarWidth = Math.max(0, Math.min(100 - pct, tempPct));
+    // Everyone can open a dossier; for an NPC a Player gets notes only
+    // (the server withholds the numbers).
+    const canViewDetails = true;
 
-    return `
-    <div class="battle-row ${dead ? 'is-dead' : ''}" data-pid="${p.id}">
-      <div class="battle-avatar" style="border-color:${p.group_color || 'var(--brass)'};">${avatarMarkup(p)}</div>
-
-      <div class="battle-name-block">
-        <div class="battle-name">${escapeHtml(p.display_name)}</div>
-        <div class="battle-meta">${groupDot}${p.group_name ? escapeHtml(p.group_name) : 'Ungrouped'} &middot; ${p.is_npc ? 'NPC' : 'PC'}</div>
-      </div>
-
+    // A DM-concealed NPC gets one compact badge in place of the INIT/AC/HP
+    // controls -- not a trio of individually-disabled-looking fields. It
+    // sits in the same part of the row so the layout doesn't jump when the
+    // DM later reveals the creature. Downed/dead still comes through even
+    // while hidden -- a Player should see an enemy drop without learning
+    // its exact numbers.
+    const downed = !!p.is_downed;
+    let statsArea;
+    if (hidden && dead) {
+      statsArea = `
+      <div class="stats-hidden-badge stats-hidden-badge-dead" title="This creature has died">
+        ${ICONS.skull}<span>Dead</span>
+      </div>`;
+    } else if (hidden && downed) {
+      statsArea = `
+      <div class="stats-hidden-badge stats-hidden-badge-downed" title="This creature is down">
+        ${ICONS.skull}<span>Downed</span>
+      </div>`;
+    } else if (hidden) {
+      // Blurred placeholder INIT/AC/HP (no real numbers ever reach the client).
+      statsArea = `
+      <div class="stats-fog-wrap battle-stats" title="The DM hasn't revealed this creature's stats" aria-label="Stats hidden">
+        <div class="stat-chip stats-fogged" aria-hidden="true"><label>INIT</label><input type="number" class="stat-chip-input" value="00" disabled tabindex="-1"></div>
+        <div class="stat-chip stats-fogged" aria-hidden="true"><label>AC</label><input type="number" class="stat-chip-input" value="00" disabled tabindex="-1"></div>
+        <div class="hp-block stats-fogged" aria-hidden="true">
+          <div class="hp-bar-track hp-bar-track-static"><div class="hp-bar-fill ${hpColorClass(70)}" style="width:70%"></div></div>
+          <span class="hp-readout">00 / 00</span>
+        </div>
+      </div>`;
+    } else {
+      statsArea = `
+      <div class="battle-stats">
       <div class="stat-chip">
         <label>INIT</label>
-        <input type="number" class="stat-chip-input" data-action="initiative" value="${p.initiative}" ${dead ? 'disabled' : ''}>
+        <input type="number" class="stat-chip-input" data-action="initiative" value="${p.initiative}" ${dead || !isDM ? 'disabled' : ''}>
       </div>
-
       <div class="stat-chip">
         <label>AC</label>
-        <input type="number" class="stat-chip-input" data-action="ac" value="${p.effective_ac}" ${dead ? 'disabled' : ''}>
+        <input type="number" class="stat-chip-input" data-action="ac" value="${p.effective_ac}" ${dead || !isDM ? 'disabled' : ''}>
       </div>
-
       <div class="hp-block">
-        <div class="hp-bar-track" data-hp-scrub="${p.id}" data-max="${p.char_max_hp}" title="Hold and drag to set HP">
+        <div class="hp-bar-track${isDM ? '' : ' hp-bar-track-static'}" ${isDM ? `data-hp-scrub="${p.id}"` : ''} data-max="${p.char_max_hp}" title="${isDM ? 'Hold and drag to set HP' : ''}">
           <div class="hp-bar-fill ${hpColorClass(pct)}" style="width:${pct}%"></div>
           ${tempBarWidth > 0 ? `<div class="hp-bar-temp" style="left:${pct}%; width:${tempBarWidth}%;"></div>` : ''}
         </div>
         <span class="hp-readout">${p.current_hp} / ${p.char_max_hp}${tempHp > 0 ? ` <span class="temp-hp-badge">+${tempHp}</span>` : ''}</span>
       </div>
+      </div>`;
+    }
 
+    const hpControls = (isDM && !hidden) ? `
       <div class="hp-controls">
         <input type="number" class="hp-amount-input" min="0" placeholder="1" value="" ${dead ? 'disabled' : ''}>
-        <button type="button" class="hp-btn heal-btn" data-action="heal" title="Heal" ${dead ? 'disabled' : ''}>${ICONS.heart}</button>
-        <button type="button" class="hp-btn damage-btn" data-action="damage" title="Damage" ${dead ? 'disabled' : ''}>${ICONS.swords}</button>
-        <button type="button" class="hp-btn temphp-btn" data-action="temphp" title="Temporary HP" ${dead ? 'disabled' : ''}>${ICONS.shieldPlus}</button>
+        <button type="button" class="hp-btn heal-btn" data-action="heal" title="Heal" ${dead ? 'disabled' : ''}>${ICONS.heart}<span class="hp-btn-label">Heal</span></button>
+        <button type="button" class="hp-btn damage-btn" data-action="damage" title="Damage" ${dead ? 'disabled' : ''}>${ICONS.swords}<span class="hp-btn-label">Damage</span></button>
+        <button type="button" class="hp-btn temphp-btn" data-action="temphp" title="Temporary HP" ${dead ? 'disabled' : ''}>${ICONS.shieldPlus}<span class="hp-btn-label">Temp</span></button>
+      </div>` : '';
+
+    let detailControl = '';
+    if (p.is_temp_familiar) {
+      if (isDM) {
+        detailControl = `<div class="stat-chip"><label>MAX HP</label><input type="number" class="stat-chip-input" data-action="max-hp" min="1" value="${p.char_max_hp}" ${dead ? 'disabled' : ''}></div>`;
+      }
+    }
+    // The picture and the name are the details button (a familiar has no sheet to open).
+    const openAttrs = (canViewDetails && !p.is_temp_familiar)
+      ? ' data-action="view" role="button" tabindex="0" title="View details"' : '';
+
+    return `
+    <div class="battle-row ${dead ? 'is-dead' : ''} ${p.is_active ? 'is-active' : ''}" data-pid="${p.id}"${p.is_active ? ' aria-current="true"' : ''}>
+      <div class="battle-avatar${openAttrs ? ' is-link' : ''}"${openAttrs} aria-label="${escapeHtml(p.display_name)}: details" style="border-color:${safeColor(p.group_color, 'var(--brass)')};">${avatarMarkup(p)}</div>
+
+      <div class="battle-name-block">
+        <div class="battle-name${openAttrs ? ' is-link' : ''}"${openAttrs}>${classIconHtml(p.class_key)}${escapeHtml(p.display_name)}${p.is_active ? '<span class="turn-tag">Turn</span>' : ''}</div>
+        <div class="battle-meta">${groupDot}${p.group_name ? escapeHtml(p.group_name) : 'No Faction'} &middot; ${p.is_npc ? 'NPC' : 'PC'}</div>
+        ${conditionChips(p)}
       </div>
 
-      ${p.is_temp_familiar
-        ? `<div class="stat-chip"><label>MAX HP</label><input type="number" class="stat-chip-input" data-action="max-hp" min="1" value="${p.char_max_hp}" ${dead ? 'disabled' : ''}></div>`
-        : `<button type="button" class="btn-icon" data-action="view" title="View details">${ICONS.images}</button>`}
+      ${statsArea}
+      ${hpControls}
+      ${detailControl}
 
       ${showDiedBtn ? `<button type="button" class="btn btn-danger btn-sm" data-action="die">${ICONS.skull} Died?</button>` : ''}
-      ${dead ? `<button type="button" class="btn btn-ghost btn-sm" data-action="revive">Revive</button>` : ''}
+      ${isDM && dead ? `<button type="button" class="btn btn-ghost btn-sm" data-action="revive">Revive</button>` : ''}
 
-      <button type="button" class="btn-icon battle-remove" data-action="remove" title="Remove from battle">${ICONS.x}</button>
+      ${isDM ? `<button type="button" class="btn-icon battle-remove" data-action="remove" title="Remove from battle">${ICONS.x}</button>` : ''}
     </div>`;
   }
 
@@ -97,7 +191,8 @@
     x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>',
     user: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 20c1.2-4 4-6 7.5-6s6.3 2 7.5 6"/></svg>',
     shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3z"/></svg>',
-    shieldPlus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3z"/><path d="M12 8.5v5M9.5 11h5"/></svg>'
+    shieldPlus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3z"/><path d="M12 8.5v5M9.5 11h5"/></svg>',
+    lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="1.75"/><path d="M8 11V7.5a4 4 0 0 1 8 0V11"/></svg>'
   };
 
   function sortedParticipants() {
@@ -110,7 +205,7 @@
     const groups = new Map();
     arr.forEach((p) => {
       const key = p.gid || 'none';
-      if (!groups.has(key)) groups.set(key, { name: p.group_name || 'Ungrouped', color: p.group_color, items: [] });
+      if (!groups.has(key)) groups.set(key, { name: p.group_name || 'No Faction', color: p.group_color, items: [] });
       groups.get(key).items.push(p);
     });
     groups.forEach((g) => g.items.sort((a, b) => b.initiative - a.initiative || a.sort_order - b.sort_order));
@@ -125,6 +220,7 @@
   }
 
   function render() {
+    updateTurnBar();
     if (participants.length === 0) {
       root.innerHTML = '';
       root.appendChild(emptyTemplate.content.cloneNode(true));
@@ -134,15 +230,33 @@
     let html = '';
     sections.forEach((section) => {
       if (section.heading) {
-        html += `<div class="group-heading"><span class="group-dot" style="background:${section.heading.color || '#c9a24b'}"></span>${escapeHtml(section.heading.name)}</div>`;
+        html += `<div class="group-heading"><span class="group-dot" style="background:${safeColor(section.heading.color, '#c9a24b')}"></span>${escapeHtml(section.heading.name)}</div>`;
       }
       html += '<div class="battle-list">' + section.items.map(rowMarkup).join('') + '</div>';
     });
     root.innerHTML = html;
+    condSeen = condNow; condNow = new Set();
   }
 
-  async function apiCall(url, body) {
-    const res = await fetch(url, {
+  // Round counter + the DM's Next turn button (hidden while nobody is on the field).
+  function updateTurnBar() {
+    const bar = document.getElementById('turn-bar');
+    if (!bar) return;
+    bar.hidden = participants.length === 0;
+    const round = document.getElementById('round-num');
+    if (round && participants.length) round.textContent = participants[0].battle_round || 1;
+    const started = participants.some((p) => p.is_active);
+    const label = document.getElementById('next-turn-label');
+    if (label) label.textContent = started ? 'Next turn' : 'Start combat';
+    // Back / Restart only mean something once the fight has started.
+    for (const id of ['prev-turn-btn', 'restart-turns-btn']) {
+      const b = document.getElementById(id);
+      if (b) b.disabled = !started;
+    }
+  }
+
+  async function apiCall(path, body) {
+    const res = await fetch(`/campaigns/${window.CAMPAIGN_ID}${path}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body || {}),
@@ -152,7 +266,7 @@
   }
 
   async function loadBattle() {
-    const res = await fetch('/api/battle');
+    const res = await fetch(`/campaigns/${window.CAMPAIGN_ID}/api/battle`);
     participants = await res.json();
     render();
   }
@@ -162,7 +276,18 @@
     render();
   }
 
+  // Characters made elsewhere on the page (the monster manual in the Add menu) hand over the fresh battle.
+  document.addEventListener('battle:participants', (e) => { participants = e.detail; render(); });
+
   // ---- Event delegation for the battle list ----
+  // The picture / name act as buttons: Enter or Space opens the details too.
+  root.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const t = e.target.closest && e.target.closest('[data-action="view"][role="button"]');
+    if (!t) return;
+    e.preventDefault();
+    t.click();
+  });
   root.addEventListener('click', async (e) => {
     const btn = e.target.closest('[data-action]');
     if (!btn) return;
@@ -192,9 +317,42 @@
       render();
     } else if (action === 'view') {
       const p = participants.find((x) => String(x.id) === pid);
-      if (p) openDetailModal(p.character_id);
+      if (p) openDetailModal(p.character_id, p.id);
+    } else if (action === 'conditions') {
+      openConditions(pid);
+    } else if (action === 'cond-remove') {
+      const chipEl = btn.closest('.cond-chip');
+      if (chipEl) { chipEl.classList.add('is-leaving'); await new Promise((r) => setTimeout(r, 170)); }
+      const key = btn.dataset.cond;
+      const index = btn.dataset.chipCustom;
+      mutateConditions((cur) => ({
+        standard: key ? (cur.conditions || []).filter((k) => k !== key) : (cur.conditions || []),
+        customs: key ? (cur.custom_conditions || []) : (cur.custom_conditions || []).filter((_, i) => String(i) !== index),
+      }), pid);
     }
   });
+
+  // DM turn controls: one handler, each button names the endpoint it calls.
+  const TURN_BUTTONS = {
+    'next-turn-btn': { path: '/api/battle/next-turn' },
+    'prev-turn-btn': { path: '/api/battle/prev-turn' },
+    'restart-turns-btn': { path: '/api/battle/restart-turns', confirm: 'Restart from round 1 at the top of the initiative order?' },
+  };
+  for (const [id, cfg] of Object.entries(TURN_BUTTONS)) {
+    const btn = document.getElementById(id);
+    if (!btn) continue;
+    btn.addEventListener('click', async () => {
+      if (cfg.confirm && !(await window.confirmAction(cfg.confirm))) return;
+      btn.disabled = true;
+      try {
+        participants = await apiCall(cfg.path, {});
+        render();
+      } finally {
+        btn.disabled = false;
+        updateTurnBar();                       // re-applies the right enabled / disabled state
+      }
+    });
+  }
 
   root.addEventListener('change', async (e) => {
     const input = e.target.closest('[data-action="initiative"], [data-action="ac"], [data-action="max-hp"]');
@@ -207,25 +365,31 @@
     render();
   });
 
-  // ---- Sort toggle ----
-  document.getElementById('sort-toggle').addEventListener('click', (e) => {
-    const btn = e.target.closest('.sort-option');
-    if (!btn) return;
-    document.querySelectorAll('.sort-option').forEach((b) => b.classList.remove('active'));
-    btn.classList.add('active');
-    sortMode = btn.dataset.sort;
-    render();
-  });
+  // ---- Sort toggle (DM-only -- the toggle isn't even rendered for Players) ----
+  const sortToggleEl = document.getElementById('sort-toggle');
+  if (sortToggleEl) {
+    sortToggleEl.addEventListener('click', (e) => {
+      const btn = e.target.closest('.sort-option');
+      if (!btn) return;
+      document.querySelectorAll('.sort-option').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      sortMode = btn.dataset.sort;
+      render();
+    });
+  }
 
-  // ---- Clear battle ----
-  document.getElementById('clear-battle-btn').addEventListener('click', async () => {
-    const confirmed = await window.confirmAction('Clear the entire battle? This removes everyone from the field.');
-    if (!confirmed) return;
-    participants = await apiCall('/api/battle/clear', {});
-    render();
-  });
+  // ---- Clear battle (DM-only) ----
+  const clearBattleBtn = document.getElementById('clear-battle-btn');
+  if (clearBattleBtn) {
+    clearBattleBtn.addEventListener('click', async () => {
+      const confirmed = await window.confirmAction('Clear the entire battle? This removes everyone from the field.');
+      if (!confirmed) return;
+      participants = await apiCall('/api/battle/clear', {});
+      render();
+    });
+  }
 
-  // ---- Add Character modal ----
+  // ---- Add Character modal (DM-only) ----
   const addModal = document.getElementById('add-modal');
   const addModalList = document.getElementById('add-modal-list');
   const addModalGroups = document.getElementById('add-modal-groups');
@@ -234,9 +398,7 @@
   function distinctGroups() {
     const map = new Map();
     allCharacters.forEach((c) => {
-      if (c.group_id && !map.has(c.group_id)) {
-        map.set(c.group_id, { id: c.group_id, name: c.group_name, color: c.group_color });
-      }
+      (c.factions || []).forEach((f) => { if (!map.has(f.id)) map.set(f.id, { id: f.id, name: f.name, color: f.color }); });
     });
     return [...map.values()];
   }
@@ -248,11 +410,11 @@
       return;
     }
     addModalGroups.innerHTML = `
-      <p class="hint-text" style="margin:0 0 8px;">Add a whole group at once</p>
+      <p class="hint-text" style="margin:0 0 8px;">Add a whole faction at once</p>
       <div class="add-modal-groups-row">
         ${groups.map((g) => `
-          <button type="button" class="chip add-whole-group-chip" data-add-group="${g.id}" style="border-color:${g.color};">
-            <span class="group-dot" style="background:${g.color}"></span>${escapeHtml(g.name)}
+          <button type="button" class="chip add-whole-group-chip" data-add-group="${g.id}" style="border-color:${safeColor(g.color, '#c9a24b')};">
+            <span class="group-dot" style="background:${safeColor(g.color, '#c9a24b')}"></span>${escapeHtml(g.name)}
           </button>
         `).join('')}
       </div>
@@ -276,23 +438,39 @@
     }
     addModalList.innerHTML = filtered.map((c) => `
       <div class="add-character-item">
-        <div class="battle-avatar" style="width:36px;height:36px;border-color:${c.group_color || 'var(--brass)'};">${c.avatar_path ? `<img src="/uploads/${c.avatar_path}" alt="">` : ICONS.user}</div>
+        <div class="battle-avatar" style="width:36px;height:36px;border-color:${safeColor(c.group_color, 'var(--brass)')};">${c.avatar_path ? `<img src="/uploads/${escapeHtml(c.avatar_path)}" alt="">` : ICONS.user}</div>
         <div class="battle-name-block">
-          <div class="battle-name" style="font-size:14px;">${escapeHtml(c.name)}</div>
-          <div class="battle-meta">${c.group_name ? escapeHtml(c.group_name) : 'Ungrouped'}</div>
+          <div class="battle-name" style="font-size:14px;">${classIconHtml(c.class_key)}${escapeHtml(c.name)}</div>
+          <div class="battle-meta">${(c.factions || []).length ? escapeHtml(c.factions.map((f) => f.name).join(', ')) : 'No Faction'}</div>
         </div>
         <button type="button" class="btn btn-primary btn-sm" data-add-char="${c.id}">Add</button>
       </div>
     `).join('');
   }
 
-  document.getElementById('open-add-modal').addEventListener('click', () => {
-    addModalSearch.value = '';
-    renderAddModalGroups();
-    renderAddModalList('');
-    addModal.hidden = false;
-    addModalSearch.focus();
-  });
+  const rollInitBtn = document.getElementById('roll-initiative-btn');
+  if (rollInitBtn) {
+    rollInitBtn.addEventListener('click', async () => {
+      const standing = participants.filter((p) => !p.is_dead);
+      if (!standing.length) return;
+      if (standing.some((p) => p.initiative) && !(await window.confirmAction('Roll initiative for everyone again? The numbers already entered are replaced.'))) return;
+      rollInitBtn.disabled = true;
+      try { participants = await apiCall('/api/battle/roll-initiative', {}); render(); }
+      catch (e) { if (window.LedgerDice) LedgerDice.announceError('Could not roll initiative.'); }
+      rollInitBtn.disabled = false;
+    });
+  }
+
+  const openAddModalBtn = document.getElementById('open-add-modal');
+  if (openAddModalBtn) {
+    openAddModalBtn.addEventListener('click', () => {
+      addModalSearch.value = '';
+      renderAddModalGroups();
+      renderAddModalList('');
+      addModal.hidden = false;
+      addModalSearch.focus();
+    });
+  }
   document.getElementById('close-add-modal').addEventListener('click', () => { addModal.hidden = true; });
   addModal.addEventListener('click', (e) => { if (e.target === addModal) addModal.hidden = true; });
 
@@ -311,44 +489,105 @@
     render();
   });
 
+  // ---- Conditions modal (DM-only).  A modal rather than an inline menu, so the live refresh
+  // that redraws the rows can never close it halfway through a pick. ----
+  const condModal = document.getElementById('conditions-modal');
+  const condPicker = document.getElementById('conditions-picker');
+  let condPid = null;
+
+  function renderConditionPicker() {
+    const p = participants.find((x) => String(x.id) === String(condPid));
+    if (!p) { condModal.hidden = true; return; }
+    document.getElementById('conditions-modal-title').textContent = `Conditions — ${p.display_name}`;
+    const on = new Set(p.conditions || []);
+    const customs = p.custom_conditions || [];
+    condPicker.innerHTML = CONDITIONS.map((c) => `
+      <button type="button" class="cond-tile ${on.has(c.key) ? 'active' : ''}" data-cond="${escapeHtml(c.key)}" aria-pressed="${on.has(c.key)}">${condIcon(c.key, 'cond-icon-lg')}<span>${escapeHtml(c.label)}</span></button>`).join('')
+      + customs.map((n, i) => `
+      <button type="button" class="cond-tile cond-tile-custom active" data-custom-index="${i}" aria-pressed="true" title="Click to remove"><span>${escapeHtml(n)}</span></button>`).join('')
+      + (customs.length < MAX_CUSTOM ? `
+      <button type="button" class="cond-tile cond-tile-new" data-custom-new title="Add a custom condition">${condIcon('plus', 'cond-icon-lg')}<span>Custom</span></button>` : '');
+    if (condCustomHint) condCustomHint.textContent = customs.length >= MAX_CUSTOM
+      ? `Custom limit reached (${MAX_CUSTOM}). Click a custom condition to remove it.`
+      : `Custom conditions: type your own, up to ${MAX_CUSTOM} per character. Click one to remove it.`;
+  }
+
+  // Every change goes through one queue and is computed from the latest state, so two quick clicks (or a click while
+  // a custom name is being committed) can never overwrite each other with stale lists.
+  let condQueue = Promise.resolve();
+  function mutateConditions(change, pid = condPid) {
+    condQueue = condQueue.then(async () => {
+      const p = participants.find((x) => String(x.id) === String(pid));
+      if (!p) return;
+      const next = change(p);
+      participants = await apiCall(`/api/battle/${p.id}/conditions`, { conditions: next.standard, custom_conditions: next.customs });
+      render();
+      renderConditionPicker();
+    }).catch(() => { renderConditionPicker(); });
+    return condQueue;
+  }
+
+  // The "+ Custom" tile turns into a text box in place; Enter (or leaving the box with text in it) adds the condition.
+  function startCustomEntry(tile) {
+    if (!participants.some((x) => String(x.id) === String(condPid))) return;
+    const box = document.createElement('div');
+    box.className = 'cond-tile cond-tile-new is-editing';
+    box.innerHTML = `<input type="text" class="cond-custom-input" maxlength="${CUSTOM_MAX_LEN}" placeholder="Name it" aria-label="Custom condition name" autocomplete="off"><button type="button" class="cond-custom-add" data-custom-add>Add</button>`;
+    tile.replaceWith(box);
+    const input = box.querySelector('input');
+    let done = false;
+    const finish = async (commit) => {
+      if (done) return;
+      done = true;
+      const name = input.value.trim().replace(/\s+/g, ' ');
+      if (!commit || !name) { renderConditionPicker(); return; }
+      await mutateConditions((cur) => ({ standard: cur.conditions || [], customs: [...(cur.custom_conditions || []), name] }));
+    };
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
+    });
+    const addBtn = box.querySelector('[data-custom-add]');
+    addBtn.addEventListener('click', () => finish(true));
+    // Moving focus onto the Add button is not "leaving the box"; the button's own click commits.
+    input.addEventListener('blur', (e) => { if (e.relatedTarget !== addBtn) finish(true); });
+    input.focus();
+  }
+
+  function openConditions(pid) {
+    if (!condModal) return;
+    condPid = pid;
+    renderConditionPicker();
+    condModal.hidden = false;
+  }
+
+  if (condModal) {
+    document.getElementById('close-conditions-modal').addEventListener('click', () => { condModal.hidden = true; });
+    condModal.addEventListener('click', (e) => { if (e.target === condModal) condModal.hidden = true; });
+    condPicker.addEventListener('click', async (e) => {
+      const newTile = e.target.closest('[data-custom-new]');
+      if (newTile) { startCustomEntry(newTile); return; }
+      const customTile = e.target.closest('[data-custom-index]');
+      if (customTile) {
+        const index = customTile.dataset.customIndex;
+        mutateConditions((cur) => ({ standard: cur.conditions || [], customs: (cur.custom_conditions || []).filter((_, i) => String(i) !== index) }));
+        return;
+      }
+      const btn = e.target.closest('[data-cond]');
+      if (!btn) return;
+      const key = btn.dataset.cond;
+      mutateConditions((cur) => {
+        const next = new Set(cur.conditions || []);
+        if (next.has(key)) next.delete(key); else next.add(key);
+        return { standard: [...next], customs: cur.custom_conditions || [] };
+      });
+    });
+  }
+
   // ---- Detail modal ----
   const detailModal = document.getElementById('detail-modal');
-  const detailTitle = document.getElementById('detail-modal-title');
-  const detailBody = document.getElementById('detail-modal-body');
 
-  async function openDetailModal(characterId) {
-    const res = await fetch(`/api/characters/${characterId}/detail`);
-    const c = await res.json();
-    detailTitle.textContent = c.name;
-    const sheetsHtml = c.sheets.length
-      ? `<div class="sheet-thumbs">${c.sheets.map((s) => `<div class="sheet-thumb"><img src="/uploads/${s.image_path}" data-lightbox-src="/uploads/${s.image_path}" data-delete-url="/characters/${c.id}/sheets/${s.id}/delete"></div>`).join('')}</div>`
-      : `<p class="hint-text">No sheet images attached.</p>`;
-    detailBody.innerHTML = `
-      <div class="detail-header">
-        <div class="avatar-frame" style="width:72px;height:72px;">${c.avatar_path ? `<img src="/uploads/${c.avatar_path}">` : ICONS.user}</div>
-        <div>
-          <div class="dossier-name">${escapeHtml(c.name)}</div>
-          <div class="dossier-meta">Lvl ${c.level} &middot; ${c.group_name || 'Ungrouped'}</div>
-        </div>
-      </div>
-      <div class="dossier-stats" style="margin-top:16px;">
-        <div class="stat-pill"><span class="val">${c.str_score}</span><span class="lbl">STR</span></div>
-        <div class="stat-pill"><span class="val">${c.dex_score}</span><span class="lbl">DEX</span></div>
-        <div class="stat-pill"><span class="val">${c.con_score}</span><span class="lbl">CON</span></div>
-        <div class="stat-pill"><span class="val">${c.int_score}</span><span class="lbl">INT</span></div>
-        <div class="stat-pill"><span class="val">${c.wis_score}</span><span class="lbl">WIS</span></div>
-        <div class="stat-pill"><span class="val">${c.cha_score}</span><span class="lbl">CHA</span></div>
-      </div>
-      <div class="dossier-hp-ac" style="margin-top:12px;">
-        <span class="badge-hp">${ICONS.heart} ${c.max_hp} HP</span>
-        <span class="badge-ac">${ICONS.shield} AC ${c.armor_class}</span>
-      </div>
-      <div class="detail-notes">${c.notes_html || '<em>No notes recorded.</em>'}</div>
-      <div class="form-section-title" style="margin-top:18px;">Sheets</div>
-      ${sheetsHtml}
-    `;
-    detailModal.hidden = false;
-  }
+  function openDetailModal(characterId, participantId) { return window.CharPeek.open(characterId, participantId); }
 
   document.getElementById('close-detail-modal').addEventListener('click', () => { detailModal.hidden = true; });
   detailModal.addEventListener('click', (e) => { if (e.target === detailModal) detailModal.hidden = true; });
@@ -449,4 +688,36 @@
       window.history.replaceState({}, '', url);
     }
   })();
+
+  // Without this, anyone who isn't the one making changes (a Player
+  // watching the DM run the fight, or the DM's own second tab) only sees
+  // heals/damage/initiative/new arrivals after a manual reload. Skipped
+  // mid-HP-scrub or while an amount/search input has focus so a poll can't
+  // wipe out something half-typed.
+  // Live refresh runs through the shared LedgerPoll scheduler: it pauses while this tab is
+  // hidden, backs off while nothing changes, and snaps back to full speed on any change.
+  // The server snapshot is compared with what is ON SCREEN (not just the previous
+  // snapshot), so an optimistic local edit that never reached the server is still corrected.
+  let lastBattleSig = null;
+  const battlePoll = LedgerPoll.every(async () => {
+    if (scrubbing) return 'skip';
+    const active = document.activeElement;
+    if (active && active.tagName === 'INPUT' && (root.contains(active) || (addModal && addModal.contains(active)))) return 'skip';
+    const res = await fetch(`/campaigns/${window.CAMPAIGN_ID}/api/battle`);
+    if (!res.ok) return false;
+    const rows = await res.json();
+    const sig = JSON.stringify(rows);
+    const serverChanged = sig !== lastBattleSig;
+    lastBattleSig = sig;
+    if (sig !== JSON.stringify(participants)) {
+      participants = rows;
+      render();
+    }
+    return serverChanged;
+  }, { base: 3000, max: 12000 });
+
+  // Real-time: a ping from the server means "something changed" -> refresh right now.  Polling above stays as the safety net.
+  if (window.LEDGER_REALTIME && window.LedgerRealtime) {
+    LedgerRealtime.connect(window.LEDGER_REALTIME, (p) => { if (p.s !== 'map' && p.s !== 'dice') battlePoll.poke(); });
+  }
 })();

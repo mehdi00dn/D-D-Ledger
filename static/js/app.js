@@ -20,13 +20,19 @@ document.addEventListener('DOMContentLoaded', () => {
   document.querySelectorAll('[data-color-group]').forEach((group) => {
     const hiddenInput = document.querySelector(group.dataset.colorGroup);
     const swatches = group.querySelectorAll('.color-swatch');
+    const customWrap = group.querySelector('.color-swatch-custom-wrap');
+    const currentValue = (hiddenInput?.value || '').toLowerCase();
+    const matchesPreset = Array.from(swatches).some((sw) => sw.dataset.color.toLowerCase() === currentValue);
+    if (!matchesPreset && customWrap) customWrap.classList.add('selected');
+
     swatches.forEach((sw) => {
-      if (hiddenInput && sw.dataset.color.toLowerCase() === (hiddenInput.value || '').toLowerCase()) {
+      if (hiddenInput && sw.dataset.color.toLowerCase() === currentValue) {
         sw.classList.add('selected');
       }
       sw.addEventListener('click', () => {
         swatches.forEach((s) => s.classList.remove('selected'));
         sw.classList.add('selected');
+        if (customWrap) customWrap.classList.remove('selected');
         if (hiddenInput) hiddenInput.value = sw.dataset.color;
         const customPicker = group.parentElement.querySelector('.color-swatch-custom');
         if (customPicker) customPicker.value = sw.dataset.color;
@@ -43,16 +49,19 @@ document.addEventListener('DOMContentLoaded', () => {
       if (groupWrap) {
         groupWrap.querySelectorAll('.color-swatch').forEach((s) => s.classList.remove('selected'));
       }
+      const wrap = picker.closest('.color-swatch-custom-wrap');
+      if (wrap) wrap.classList.add('selected');
     });
   });
 
-  // Confirm before destructive deletes
-  document.querySelectorAll('[data-confirm]').forEach((form) => {
-    form.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const confirmed = await window.confirmAction(form.dataset.confirm);
-      if (confirmed) form.submit();
-    });
+  // Confirm before destructive deletes. Delegated (not bound per-element at load) so it also
+  // covers forms added to the page later -- e.g. a member row inserted after a successful invite.
+  document.addEventListener('submit', async (e) => {
+    const form = e.target;
+    if (!(form instanceof HTMLFormElement) || !form.dataset.confirm || form.dataset.confirmed) return;
+    e.preventDefault();
+    const confirmed = await window.confirmAction(form.dataset.confirm);
+    if (confirmed) { form.dataset.confirmed = '1'; form.requestSubmit ? form.requestSubmit() : form.submit(); }
   });
 
   // Sheet-image delete buttons: plain buttons (not nested forms) that POST via fetch,
@@ -159,9 +168,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (form && notesHiddenInput) {
       form.addEventListener('submit', () => {
-        const blocks = Array.from(noteBlocks.querySelectorAll('.note-editor'))
-          .map((editor) => sanitizeNoteHtml(editor.innerHTML))
-          .filter((html) => !['', '<br>', '<div><br></div>'].includes(html));
+        // A visible note is a plain string; a hidden-from-Players note is {t, h: 1}.
+        const blocks = Array.from(noteBlocks.querySelectorAll('[data-note-block]'))
+          .map((block) => ({
+            html: sanitizeNoteHtml(block.querySelector('.note-editor').innerHTML),
+            hidden: !!(block.querySelector('[data-note-hidden]') || {}).checked,
+          }))
+          .filter((n) => !['', '<br>', '<div><br></div>'].includes(n.html))
+          .map((n) => (n.hidden ? { t: n.html, h: 1 } : n.html));
         notesHiddenInput.value = JSON.stringify(blocks);
       });
     }

@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="csrf-token" content="{{ csrf_token() }}">
 <title>{% block title %}Campaign Ledger{% endblock %}</title>
 <script>
   (function () {
@@ -44,13 +45,19 @@
         {{ icon('sidebar-collapse') }}
       </button>
     </div>
+    {% if g.campaign_id %}<a href="{{ url_for('campaigns_list') }}" class="campaign-chip-top" title="Switch campaign">{{ icon('scroll') }}<span>{{ g.campaign.name }}</span></a>{% endif %}
 
     <nav class="sidebar-nav">
+      {% if g.campaign_id %}
+      <a href="{{ url_for('campaigns_list') }}" class="campaign-switcher" title="Switch campaign">
+        {{ icon('scroll') }}
+        <span class="campaign-switcher-name">{{ g.campaign.name }}</span>
+      </a>
       <a href="{{ url_for('characters_list') }}" class="nav-tab {{ 'active' if active_page == 'characters' else '' }}" title="Characters">
         {{ icon('scroll-text') }}<span>Characters</span>
       </a>
-      <a href="{{ url_for('groups_list') }}" class="nav-tab {{ 'active' if active_page == 'groups' else '' }}" title="Groups">
-        {{ icon('shield') }}<span>Groups</span>
+      <a href="{{ url_for('factions_list') }}" data-more class="nav-tab {{ 'active' if active_page == 'factions' else '' }}" title="Factions">
+        {{ icon('faction') }}<span>Factions</span>
       </a>
       <a href="{{ url_for('battle_view') }}" class="nav-tab {{ 'active' if active_page == 'battle' else '' }}" title="Battle">
         {{ icon('swords') }}<span>Battle</span>
@@ -61,30 +68,131 @@
       <a href="{{ url_for('dice_view') }}" class="nav-tab {{ 'active' if active_page == 'dice' else '' }}" title="Dice">
         {{ icon('dices') }}<span>Dice</span>
       </a>
+      <a href="{{ url_for('reference_view') }}" data-more class="nav-tab {{ 'active' if active_page == 'reference' else '' }}" title="Spells, monsters and items">
+        {{ icon('book-open') }}<span>Reference</span>
+      </a>
+      {% if g.real_is_dm %}
+      <form method="POST" action="{{ url_for('preview_as_player') }}" class="nav-form" data-more>{{ csrf_field() }}
+        <input type="hidden" name="on" value="{{ '0' if g.previewing else '1' }}">
+        <button type="submit" class="nav-tab nav-tab-button {{ 'active' if g.previewing else '' }}" title="{{ 'Stop viewing as a Player' if g.previewing else 'See this campaign exactly as a Player does' }}">
+          {{ icon('eye') }}<span>{{ 'Exit player view' if g.previewing else 'View as player' }}</span>
+        </button>
+      </form>
+      {% endif %}
+      {% else %}
+      <a href="{{ url_for('campaigns_list') }}" class="nav-tab {{ 'active' if active_page == 'campaigns' else '' }}" title="Campaigns">
+        {{ icon('scroll') }}<span>Campaigns</span>
+      </a>
+      {% if session.user_id %}
+      {% set unread = unread_notification_count() %}
+      <a href="{{ url_for('notifications_page') }}" class="nav-tab nav-notifications {{ 'active' if active_page == 'notifications' else '' }}" title="Notifications">
+        {{ icon('bell') }}<span>Notifications</span>
+        {% if unread %}<em class="nav-badge" aria-label="{{ unread }} unread">{{ unread if unread < 100 else '99+' }}</em>{% endif %}
+      </a>
+      {% endif %}
+      {% endif %}
+      {# Phone only: the bar keeps four places; everything else (and the quick settings) lives in this sheet. #}
+      <button type="button" class="nav-tab nav-more-btn {{ 'active' if active_page in ('factions', 'reference') else '' }}" id="nav-more-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="more-sheet" title="More">
+        {{ icon('more') }}<span>More</span>
+      </button>
     </nav>
 
     <div class="sidebar-foot">
-      <button type="button" class="theme-toggle-btn" id="theme-toggle" title="Toggle light/dark mode">
-        <span class="theme-icon theme-icon-sun">{{ icon('sun') }}</span>
-        <span class="theme-icon theme-icon-moon">{{ icon('moon') }}</span>
-      </button>
+      {% if session.username %}
+      <div class="user-row">
+        <span class="user-name">{{ icon('user') }}<span>{{ session.username }}</span></span>
+        <form method="POST" action="{{ url_for('logout') }}">{{ csrf_field() }}
+          <button type="submit" class="btn-icon" title="Log out">{{ icon('unlock') }}</button>
+        </form>
+      </div>
+      {% endif %}
+      <div class="foot-actions">
+        <button type="button" class="foot-fs-btn js-fullscreen" title="Full screen" aria-label="Full screen" hidden>
+          <span class="fs-on">{{ icon('maximize') }}</span><span class="fs-off">{{ icon('minimize') }}</span>
+        </button>
+        <button type="button" class="theme-toggle-btn" id="theme-toggle" title="Toggle light/dark mode">
+          <span class="theme-icon theme-icon-sun">{{ icon('sun') }}</span>
+          <span class="theme-icon theme-icon-moon">{{ icon('moon') }}</span>
+        </button>
+        {% if g.campaign_id and session.user_id %}
+        {% set unread = unread_notification_count() %}
+        <a href="{{ url_for('notifications_page') }}" class="foot-bell" title="Notifications{{ ' (%d unread)' % unread if unread else '' }}" aria-label="Notifications{{ ' (%d unread)' % unread if unread else '' }}">
+          {{ icon('bell') }}
+          {% if unread %}<em class="nav-badge">{{ unread if unread < 100 else '99+' }}</em>{% endif %}
+        </a>
+        {% endif %}
+      </div>
       <span class="foot-line"></span>
       <span class="foot-label">v0.1 &middot; local session</span>
     </div>
   </aside>
 
   <main class="content">
+    {% if g.previewing %}
+    <div class="preview-banner" role="status">
+      {{ icon('eye') }}
+      <span><b>Viewing as a Player.</b> You are seeing exactly what the server sends your Players. DM tools are off.</span>
+      <form method="POST" action="{{ url_for('preview_as_player') }}">{{ csrf_field() }}
+        <input type="hidden" name="on" value="0">
+        <button type="submit" class="btn btn-sm btn-primary">Exit player view</button>
+      </form>
+    </div>
+    {% endif %}
     {% block content %}{% endblock %}
   </main>
+</div>
+{# Phone held sideways: the menu bars give way to the page.  These two buttons bring the menu back and go full screen. #}
+<div class="mobile-dock" id="mobile-dock">
+  <button type="button" class="dock-btn js-nav-toggle" title="Show or hide the menu" aria-label="Show or hide the menu" aria-expanded="true">
+    <span class="nav-on">{{ icon('chevron-down') }}</span><span class="nav-off">{{ icon('chevron-up') }}</span>
+  </button>
+  <button type="button" class="dock-btn js-fullscreen" title="Full screen" aria-label="Full screen" hidden>
+    <span class="fs-on">{{ icon('maximize') }}</span><span class="fs-off">{{ icon('minimize') }}</span>
+  </button>
+</div>
+
+{# Phone: the "More" sheet.  Rises from the bottom, dismisses with a drag down, a tap outside or Escape. #}
+<div class="more-scrim" id="more-scrim" hidden></div>
+<div class="more-sheet" id="more-sheet" role="dialog" aria-modal="true" aria-label="More" hidden>
+  <div class="more-grip" id="more-grip"><span class="more-grabber"></span></div>
+  {% if g.campaign_id %}
+  <div class="more-links">
+    <a href="{{ url_for('factions_list') }}" class="more-link {{ 'active' if active_page == 'factions' else '' }}">{{ icon('faction') }}<span>Factions</span></a>
+    <a href="{{ url_for('reference_view') }}" class="more-link {{ 'active' if active_page == 'reference' else '' }}">{{ icon('book-open') }}<span>Reference</span></a>
+    {% if g.real_is_dm %}
+    <form method="POST" action="{{ url_for('preview_as_player') }}">{{ csrf_field() }}
+      <input type="hidden" name="on" value="{{ '0' if g.previewing else '1' }}">
+      <button type="submit" class="more-link {{ 'active' if g.previewing else '' }}">{{ icon('eye') }}<span>{{ 'Exit player view' if g.previewing else 'View as player' }}</span></button>
+    </form>
+    {% endif %}
+    <a href="{{ url_for('campaigns_list') }}" class="more-link">{{ icon('scroll') }}<span>Switch campaign</span></a>
+  </div>
+  {% endif %}
+  <div class="more-quick">
+    <button type="button" class="more-chip js-theme-toggle" title="Toggle light/dark mode"><span class="more-chip-ico"><span class="theme-icon theme-icon-sun">{{ icon('sun') }}</span><span class="theme-icon theme-icon-moon">{{ icon('moon') }}</span></span><span class="more-chip-label">Theme</span></button>
+    <button type="button" class="more-chip js-fullscreen" title="Full screen" hidden><span class="fs-on">{{ icon('maximize') }}</span><span class="fs-off">{{ icon('minimize') }}</span><span class="more-chip-label">Full screen</span></button>
+  </div>
+  {% if session.username %}
+  <div class="more-user">
+    <span class="more-user-name">{{ icon('user') }}<span>{{ session.username }}</span></span>
+    <form method="POST" action="{{ url_for('logout') }}">{{ csrf_field() }}
+      <button type="submit" class="more-logout">{{ icon('log-out') }}<span>Log out</span></button>
+    </form>
+  </div>
+  {% endif %}
 </div>
 
 <div class="lightbox-overlay" id="image-lightbox" hidden>
   <button type="button" class="btn-icon lightbox-close" id="lightbox-close-btn">{{ icon('x') }}</button>
   <button type="button" class="btn btn-danger lightbox-delete" id="lightbox-delete-btn" hidden>{{ icon('trash-2') }} Delete this image</button>
-  <div class="lightbox-stage">
-    <img id="lightbox-img" src="" alt="Preview">
+  <div class="lightbox-row">
+    <button type="button" class="btn-icon lightbox-nav lightbox-prev" id="lightbox-prev-btn" title="Previous image">{{ icon('chevron-left') }}</button>
+    <div class="lightbox-stage">
+      <img id="lightbox-img" src="" alt="Preview">
+    </div>
+    <button type="button" class="btn-icon lightbox-nav lightbox-next" id="lightbox-next-btn" title="Next image">{{ icon('chevron-right') }}</button>
   </div>
-  <p class="lightbox-hint">Click to zoom &middot; hold and drag to pan</p>
+  <p class="lightbox-hint">Click or scroll to zoom &middot; hold and drag to pan</p>
 </div>
 
 <div class="modal-overlay" id="confirm-modal" hidden>
@@ -102,13 +210,13 @@
 <div class="modal-overlay" id="crop-modal" hidden>
   <div class="modal-panel crop-modal-panel">
     <div class="modal-header">
-      <h3>Position Avatar</h3>
+      <h3 id="crop-modal-title">Position Avatar</h3>
       <button type="button" class="btn-icon" id="crop-cancel-btn">{{ icon('x') }}</button>
     </div>
     <div class="modal-body">
-      <div class="crop-stage-wrap">
+      <div class="crop-stage-wrap" id="crop-stage-wrap">
         <canvas id="crop-canvas" width="480" height="480"></canvas>
-        <div class="crop-circle-guide"></div>
+        <div class="crop-circle-guide" id="crop-circle-guide"></div>
       </div>
       <p class="hint-text" style="text-align:center; margin-top:10px;">Drag to reposition &middot; use the slider to zoom</p>
       <div class="crop-zoom-row">
@@ -123,13 +231,25 @@
   </div>
 </div>
 
+{% if g.campaign_id %}<script>window.CAMPAIGN_ID = {{ g.campaign_id | tojson }}; window.IS_DM = {{ g.is_dm | default(false) | tojson }}; window.USER_ID = {{ session.user_id | tojson }}; window.CLASS_LABELS = {{ class_labels | tojson }};</script>{% endif %}
+{% if g.campaign_id and realtime_settings %}<script>window.LEDGER_REALTIME = {{ realtime_settings | tojson }};</script>{% endif %}
+<script src="{{ url_for('static', filename='js/csrf.js') }}"></script>
+<script src="{{ url_for('static', filename='js/poller.js') }}"></script>
+<script src="{{ url_for('static', filename='js/realtime.js') }}"></script>
 <script src="{{ url_for('static', filename='js/theme.js') }}"></script>
 <script src="{{ url_for('static', filename='js/sidebar.js') }}"></script>
 <script src="{{ url_for('static', filename='js/transitions.js') }}"></script>
 <script src="{{ url_for('static', filename='js/app.js') }}"></script>
 <script src="{{ url_for('static', filename='js/cropper.js') }}"></script>
+<script src="{{ url_for('static', filename='js/direct-upload.js') }}"></script>
+<script src="{{ url_for('static', filename='js/loading-ring.js') }}"></script>
 <script src="{{ url_for('static', filename='js/lightbox.js') }}"></script>
 <script src="{{ url_for('static', filename='js/confirm.js') }}"></script>
+<script src="{{ url_for('static', filename='js/class-icons.js') }}"></script>
+<script src="{{ url_for('static', filename='js/phone-ui.js') }}"></script>
+{% if g.campaign_id %}<script src="{{ url_for('static', filename='js/dice-feed.js') }}"></script>
+<script src="{{ url_for('static', filename='js/character-rolls.js') }}"></script>
+<script src="{{ url_for('static', filename='js/char-peek.js') }}"></script>{% endif %}
 {% block extra_scripts %}{% endblock %}
 </body>
 </html>

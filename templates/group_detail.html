@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon, class_icon %}
+{% set active_page = 'factions' %}
+{% block title %}{{ group.name }} — Campaign Ledger{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title"><span class="group-dot" style="background:{{ group.color }}"></span>{{ group.name }}</h1>
+    <p class="page-sub">{{ members|length }} member{{ '' if members|length == 1 else 's' }} &middot; Made by {{ group.made_by or 'a former member' }}</p>
+  </div>
+  <div style="display:flex; gap:10px; flex-wrap:wrap;">
+    {% if g.is_dm %}
+    <a href="{{ url_for('faction_edit', group_id=group.id) }}" class="btn btn-primary">{{ icon('pencil') }} Edit</a>
+    {% endif %}
+    <a href="{{ url_for('factions_list') }}" class="btn btn-ghost">{{ icon('arrow-left') }} Back to list</a>
+  </div>
+</div>
+
+<div class="form-panel">
+  <div class="faction-detail-head">
+    <div class="group-image-block faction-detail-banner" style="{{ '' if group.avatar_path else 'background: linear-gradient(135deg, ' ~ group.color ~ ', var(--bg-panel-inset));' }}">
+      {% if group.avatar_path %}
+        <img src="{{ url_for('uploaded_file', filename=group.avatar_path) }}" alt="{{ group.name }} avatar">
+      {% else %}
+        <div class="group-image-placeholder">{{ icon('faction') }}</div>
+      {% endif %}
+    </div>
+    <p class="faction-detail-bio">{% if group.bio %}{{ group.bio }}{% else %}<em>No notes recorded.</em>{% endif %}</p>
+  </div>
+
+  <div class="form-section-title" style="margin-top:22px;">Members</div>
+  {% if members %}
+  <div class="faction-members">
+    {% for m in members %}
+    <div class="faction-member">
+      <a class="faction-member-link" href="{{ url_for('character_detail', char_id=m.id) }}">
+        <span class="avatar-frame">
+          {% if m.avatar_path %}<img src="{{ url_for('uploaded_file', filename=m.avatar_path) }}" alt="">{% else %}{{ icon('user') }}{% endif %}
+        </span>
+        <span class="faction-member-name" title="{{ m.name }}">{% if g.is_dm or not m.is_npc %}{{ class_icon(m.class_key) }}{% endif %}{{ m.name }}</span>
+        <span class="dossier-tag {{ 'npc' if m.is_npc else '' }}">{{ 'NPC' if m.is_npc else 'PC' }}</span>
+        <span class="faction-member-meta">Lvl {{ m.level }}</span>
+      </a>
+      {% if g.is_dm %}
+      <form method="POST" action="{{ url_for('faction_member_remove', group_id=group.id, char_id=m.id) }}">{{ csrf_field() }}
+        <button type="submit" class="faction-member-remove" title="Remove {{ m.name }} from this faction" aria-label="Remove {{ m.name }} from this faction">{{ icon('x') }}</button>
+      </form>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="hint-text">No characters in this faction yet.{% if g.is_dm %} Use Edit to search for characters and add them.{% endif %}</p>
+  {% endif %}
+</div>
+{% endblock %}

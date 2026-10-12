@@ -1,40 +1,42 @@
 {% extends "base.html" %}
-{% from "_icons.html" import icon %}
+{% from "_icons.html" import icon, class_icon %}
 {% set active_page = 'characters' %}
 {% block title %}Characters — Campaign Ledger{% endblock %}
 
 {% block content %}
 <div class="page-header">
   <div>
-    <p class="page-eyebrow">Dramatis Personae</p>
     <h1 class="page-title">Characters</h1>
     <p class="page-sub">{{ characters|length }} recorded {{ 'entry' if characters|length == 1 else 'entries' }} in the ledger.</p>
   </div>
-  <div style="display:flex; gap:10px; flex-wrap:wrap;">
+  <div class="page-actions">
     <a href="{{ url_for('export_data') }}" class="btn btn-ghost">{{ icon('upload') }} Export</a>
-    <form method="POST" action="{{ url_for('import_data') }}" enctype="multipart/form-data">
+    <form method="POST" action="{{ url_for('import_data') }}" enctype="multipart/form-data" class="import-form">{{ csrf_field() }}
       <label class="btn btn-ghost import-label">
-        {{ icon('images') }} Import
-        <input type="file" name="import_file" accept=".zip" onchange="this.form.submit()">
+        {{ icon('images') }} <span class="btn-label">Import</span>
+        <input type="file" name="import_file" accept=".zip" onchange="this.form.requestSubmit()">
       </label>
+      <div class="upload-progress" hidden><div class="upload-progress-bar"></div></div>
     </form>
     <a href="{{ url_for('character_new') }}" class="btn btn-primary">{{ icon('plus') }} New Character</a>
   </div>
 </div>
 
 {% if request.args.get('imported') %}
-<div class="banner-notice banner-success">Import complete — new characters and groups have been added.</div>
+<div class="banner-notice banner-success">Import complete — new characters and factions have been added.</div>
 {% endif %}
 {% if request.args.get('import_error') %}
 <div class="banner-notice banner-error">That file couldn't be read as a Campaign Ledger export. Make sure you're uploading a .zip created by the Export button.</div>
 {% endif %}
 
-<div class="search-bar">
-  {{ icon('search') }}
+<div class="char-tools">
+<div class="search-bar" data-collapsible-search>
+  <button type="button" class="search-bar-icon" data-search-open aria-label="Search characters">{{ icon('search') }}</button>
   <input type="text" id="character-search" placeholder="Search characters…" autocomplete="off">
 </div>
 
 {% if characters %}
+<div class="char-filters">
 <div class="filter-bar" id="group-filter">
   <div class="segmented-switch" id="type-switch">
     <button type="button" class="active" data-type-switch="all">All</button>
@@ -49,12 +51,27 @@
   {% endfor %}
   {% endif %}
 </div>
+{% if characters|length > 1 %}
+<label class="sort-select"><span>Sort</span>
+  <select id="character-sort" aria-label="Sort characters">
+    <option value="name-asc">Name A–Z</option>
+    <option value="name-desc">Name Z–A</option>
+    <option value="level-desc">Highest level</option>
+    <option value="level-asc">Lowest level</option>
+    <option value="newest">Newest</option>
+    <option value="oldest">Oldest</option>
+  </select>
+</label>
 {% endif %}
+</div>
+{% endif %}
+</div>
 
 {% if characters %}
 <div class="card-grid" id="character-grid">
   {% for c in characters %}
-  <div class="dossier-card" data-group="{{ c.group_id or '' }}" data-name="{{ c.name|lower }}" data-type="{{ 'npc' if c.is_npc else 'pc' }}">
+  {% set npc_hidden = c.is_npc and not g.is_dm %}
+  <div class="dossier-card" data-id="{{ c.id }}" data-level="{{ c.level }}" data-group="{{ c.factions|map(attribute='id')|join(' ') }}" data-name="{{ c.name|lower }}" data-type="{{ 'npc' if c.is_npc else 'pc' }}">
     <span class="dossier-tag {{ 'npc' if c.is_npc else '' }}">{{ 'NPC' if c.is_npc else 'PC' }}</span>
     <div class="dossier-head">
       <div class="avatar-frame">
@@ -65,16 +82,29 @@
         {% endif %}
       </div>
       <div class="dossier-name-block">
-        <div class="dossier-name">{{ c.name }}</div>
+        <div class="dossier-name">{% if not npc_hidden %}{{ class_icon(c.class_key) }}{% endif %}{{ c.name }}</div>
         <div class="dossier-meta">
           Lvl {{ c.level }}
-          {% if c.group_name %}
-            <span class="group-dot" style="background:{{ c.group_color }}"></span>{{ c.group_name }}
-          {% endif %}
+          {% for f in c.factions %}
+            <span class="group-dot" style="background:{{ f.color }}"></span>{{ f.name }}{{ ',' if not loop.last }}
+          {% endfor %}
         </div>
       </div>
     </div>
 
+    {% if npc_hidden %}
+    {# Placeholder digits only -- real values never reach a Player's page. #}
+    <div class="dossier-stats stats-fogged" title="The DM hasn't revealed this creature's stats" aria-label="Stats hidden">
+      {% for lbl in ['STR','DEX','CON','INT','WIS','CHA'] %}
+      <div class="stat-pill"><span class="val" aria-hidden="true">10</span><span class="lbl">{{ lbl }}</span></div>
+      {% endfor %}
+    </div>
+
+    <div class="dossier-hp-ac stats-fogged" aria-label="HP and AC hidden">
+      <span class="badge-hp" aria-hidden="true">{{ icon('heart') }}00 HP</span>
+      <span class="badge-ac" aria-hidden="true">{{ icon('shield') }}00 AC</span>
+    </div>
+    {% else %}
     <div class="dossier-stats">
       <div class="stat-pill"><span class="val">{{ c.str_score }}</span><span class="lbl">STR</span></div>
       <div class="stat-pill"><span class="val">{{ c.dex_score }}</span><span class="lbl">DEX</span></div>
@@ -88,19 +118,26 @@
       <span class="badge-hp">{{ icon('heart') }}{{ c.max_hp }} HP</span>
       <span class="badge-ac">{{ icon('shield') }}{{ c.armor_class }} AC</span>
     </div>
+    {% endif %}
 
-    <div class="dossier-notes">{{ c.notes | notes_preview }}</div>
+    <div class="dossier-notes">{{ c.notes | notes_preview(g.is_dm or c.created_by == session.user_id) }}</div>
 
     <div class="dossier-actions">
-      <a href="{{ url_for('character_edit', char_id=c.id) }}" class="btn btn-ghost btn-sm">{{ icon('pencil') }} Edit</a>
+      <a href="{{ url_for('character_detail', char_id=c.id) }}" class="btn btn-ghost btn-sm">{{ icon('eye') }} Details</a>
+      {% if g.is_dm or c.created_by == session.user_id %}
       <a href="{{ url_for('character_export', char_id=c.id) }}" class="btn-icon" title="Export this character">{{ icon('upload') }}</a>
-      <form method="POST" action="{{ url_for('character_delete', char_id=c.id) }}" data-confirm="Remove {{ c.name }} from the ledger permanently?">
+      {% endif %}
+      {% if c.id in deletable %}
+      <form method="POST" action="{{ url_for('character_delete', char_id=c.id) }}" data-confirm="Remove {{ c.name }} from the ledger permanently?">{{ csrf_field() }}
         <button type="submit" class="btn btn-danger btn-sm">{{ icon('trash-2') }} Delete</button>
       </form>
+      {% endif %}
     </div>
   </div>
   {% endfor %}
 </div>
+<p class="hint-text character-no-matches" id="character-no-matches" hidden>No characters match. Clear the search or a filter to see more.</p>
+<nav class="pager" id="character-pager" aria-label="Character pages" hidden></nav>
 {% else %}
 <div class="empty-state">
   {{ icon('scroll-text') }}
@@ -112,60 +149,5 @@
 {% endblock %}
 
 {% block extra_scripts %}
-<script>
-document.addEventListener('DOMContentLoaded', () => {
-  const filterBar = document.getElementById('group-filter');
-  const typeSwitch = document.getElementById('type-switch');
-  const searchInput = document.getElementById('character-search');
-  let activeGroupFilter = 'all';
-  let activeTypeFilter = 'all';
-  let searchQuery = '';
-
-  function applyFilters() {
-    document.querySelectorAll('#character-grid .dossier-card').forEach((card) => {
-      const groupMatch = activeGroupFilter === 'all' || card.dataset.group === activeGroupFilter;
-      const nameMatch = !searchQuery || card.dataset.name.includes(searchQuery);
-      const typeMatch = activeTypeFilter === 'all' || card.dataset.type === activeTypeFilter;
-      card.style.display = (groupMatch && nameMatch && typeMatch) ? '' : 'none';
-    });
-  }
-
-  if (filterBar) {
-    filterBar.addEventListener('click', (e) => {
-      const btn = e.target.closest('.chip');
-      if (!btn) return;
-      // No standalone "All" chip anymore — a group chip toggles: click it to
-      // filter to that group, click the active one again to clear back to all.
-      const alreadyActive = btn.classList.contains('active');
-      filterBar.querySelectorAll('.chip').forEach(c => c.classList.remove('active'));
-      if (alreadyActive) {
-        activeGroupFilter = 'all';
-      } else {
-        btn.classList.add('active');
-        activeGroupFilter = btn.dataset.filter;
-      }
-      applyFilters();
-    });
-  }
-
-  // PC/NPC/All: a 3-way switch, one choice active at a time.
-  if (typeSwitch) {
-    typeSwitch.addEventListener('click', (e) => {
-      const btn = e.target.closest('[data-type-switch]');
-      if (!btn) return;
-      typeSwitch.querySelectorAll('[data-type-switch]').forEach(b => b.classList.remove('active'));
-      btn.classList.add('active');
-      activeTypeFilter = btn.dataset.typeSwitch;
-      applyFilters();
-    });
-  }
-
-  if (searchInput) {
-    searchInput.addEventListener('input', () => {
-      searchQuery = searchInput.value.trim().toLowerCase();
-      applyFilters();
-    });
-  }
-});
-</script>
+<script src="{{ url_for('static', filename='js/character-list.js') }}"></script>
 {% endblock %}

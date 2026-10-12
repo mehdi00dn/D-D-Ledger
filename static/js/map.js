@@ -10,11 +10,14 @@
 
   const pinBubble = document.getElementById('pin-action-bubble');
   const pinViewBtn = document.getElementById('pin-view-btn');
+  const pinPcNpcToggle = document.getElementById('pin-pc-npc-toggle');
   const pinRenameBtn = document.getElementById('pin-rename-btn');
   const pinResizeBtn = document.getElementById('pin-resize-btn');
   const pinRotateBtn = document.getElementById('pin-rotate-btn');
   const pinLockBtn = document.getElementById('pin-lock-btn');
   const pinDeleteBtn = document.getElementById('pin-delete-btn');
+  const pinOwnerBtn = document.getElementById('pin-owner-btn');
+  const pinOwnerMenu = document.getElementById('pin-owner-menu');
   const pinRenameBox = document.getElementById('pin-rename-box');
   const pinRenameInput = document.getElementById('pin-rename-input');
 
@@ -23,6 +26,10 @@
   const shapeRotateToggle = document.getElementById('shape-rotate-toggle');
   const shapeAngleToggle = document.getElementById('shape-angle-toggle');
   const shapeLockBtn = document.getElementById('shape-lock-btn');
+  const shapeHideBtn = document.getElementById('shape-hide-btn');   // DM only: hide the selected shape from players
+  const pinHideBtn = document.getElementById('pin-hide-btn');       // DM only: hide the selected token from players
+  const newHiddenBtn = document.getElementById('new-hidden-toggle'); // DM only: everything new starts hidden
+  let newObjectsHidden = false;
   const shapeDeleteBtn = document.getElementById('shape-delete-btn');
 
   const undoBtn = document.getElementById('undo-btn');
@@ -40,6 +47,13 @@
   // own preview — regardless of the persisted/default grid_visible value.
   let suppressMainGrid = !initData.grid_setup_done;
   let linkedToBattle = !!initData.linked_to_battle;
+  let lockedForPlayers = !!initData.locked_for_players;
+  // A Player can't edit a map the DM has locked -- view/pan/zoom only.
+  // The DM is never read-only on their own lock. Server-side enforcement
+  // lives in app.py (map_edit_allowed); this just keeps the UI honest.
+  const readOnly = () => lockedForPlayers && !window.IS_DM;
+  // Token ownership: the DM moves everything; a Player only the tokens the DM attached to them (the server decides).
+  const canMovePin = (pin) => !readOnly() && (window.IS_DM || !!pin.can_move);
 
   let bgImage = new Image();
   let bgLoaded = false;
@@ -51,7 +65,7 @@
   let selectedPinId = null;
   let shapeHandleMode = null; // null | 'resize' | 'rotate'
   let hoveredLockedShapeId = null; // shape under the cursor that's locked (shows the unlock icon)
-  let pollTimer = null;
+  let syncPoll = null;   // live-refresh scheduler (see poller.js)
 
   const UNLOCK_ICON_PATH = 'M7 11h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z M8 11V7a4 4 0 0 1 7.75-1.5';
   const UNLOCK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M7 11h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z"/><path d="M8 11V7a4 4 0 0 1 7.75-1.5"/></svg>';
@@ -64,10 +78,15 @@
   };
   const USER_FALLBACK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 20c1.2-4 4-6 7.5-6s6.3 2 7.5 6"/></svg>';
 
+  // Escapes text for BOTH element content and quoted attribute values (the old textContent/innerHTML trick left " and '
+  // alone, so a name like  " onmouseover="...  could break out of an attribute).
   function escapeHtml(str) {
-    const div = document.createElement('div');
-    div.textContent = str == null ? '' : String(str);
-    return div.innerHTML;
+    return (str == null ? '' : String(str)).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  }
+
+  // Colours end up inside style="..." attributes: only hex colours and var(--token) get through.
+  function safeColor(value, fallback) {
+    return typeof value === 'string' && (/^#[0-9a-fA-F]{3,8}$/.test(value) || /^var\(--[a-z-]+\)$/.test(value)) ? value : fallback;
   }
 
   // ---------------------------------------------------------------------
@@ -77,7 +96,51 @@
   canvas.width = naturalWidth;
   canvas.height = naturalHeight;
   bgImage.onload = () => { bgLoaded = true; redraw(); };
-  bgImage.src = '/uploads/' + initData.image_path;
+  // The picture comes from the fog-aware route (a Player's copy has fogged areas painted out).
+  const mapImageUrl = (v) => initData.image_url + (v ? '?v=' + v : '');
+  bgImage.src = mapImageUrl(initData.fog_version);
+
+  // ---- Fog of war (see map-fog.js) ----
+  const fogOptions = document.getElementById('fog-options-group');
+  const fogBrushInput = document.getElementById('fog-brush-size');
+  const fogToggle = document.getElementById('setup-fog-toggle');
+  let live = null;      // other people's movements, shown as they happen (map-live.js)
+  const fog = window.MapFog ? window.MapFog.create({
+    mapId, campaignId: window.CAMPAIGN_ID, isDM: !!window.IS_DM,
+    naturalWidth, naturalHeight, initialVersion: initData.fog_version || 0,
+    layerEl: document.getElementById('map-fog-layer'),
+    ringEl: document.getElementById('fog-brush-ring'),
+    eventPos: (e) => eventPos(e),
+    pushCommand: (cmd) => pushCommand(cmd),
+    onChange: (active) => { if (fogToggle) fogToggle.checked = active; },
+    onRefresh: () => markFoggedPins(),
+    live: { fogMoved: (...a) => live && live.fogMoved(...a), fogEnded: () => live && live.fogEnded() },
+    reloadImage: (v) => {
+      const next = new Image();
+      next.onload = () => { bgImage = next; bgLoaded = true; redraw(); };
+      next.src = mapImageUrl(v);
+    },
+  }) : null;
+  if (fog) fog.init(initData.fog_active);
+  if (fog && fogToggle) {
+    fogToggle.addEventListener('change', () => { if (fogToggle.checked) fog.fillAll(); else fog.clearAll(); });
+  }
+  const isFogTool = (t) => t === 'fog-add' || t === 'fog-erase';
+  // Players: a token under fog can be seen through it but not clicked.
+  function markFoggedPins() {
+    if (!fog || window.IS_DM) return;
+    document.querySelectorAll('.map-pin').forEach((el) => {
+      const x = parseFloat(el.dataset.x), y = parseFloat(el.dataset.y);
+      el.classList.toggle('pin-in-fog', isFinite(x) && isFinite(y) && fog.pointFogged(x, y));
+    });
+  }
+  if (fogBrushInput) {
+    const brushLabel = document.getElementById('fog-brush-value');
+    fogBrushInput.addEventListener('input', () => {
+      brushLabel.textContent = fogBrushInput.value + 'px';
+      if (fog) fog.setBrush(fogBrushInput.value);
+    });
+  }
 
   function getNaturalPos(clientX, clientY) {
     const rect = stageInner.getBoundingClientRect();
@@ -145,7 +208,7 @@
       } else if (selectedPinId != null) {
         e.preventDefault();
         const p = pins.find((x) => x.id === selectedPinId);
-        if (p) deletePinObj(p);
+        if (p && canMovePin(p)) deletePinObj(p);
       }
     }
   });
@@ -337,6 +400,10 @@
     ctx.save();
     ctx.translate(d.cx, d.cy);
     ctx.rotate(toRad(d.rotation));
+    // A DM-only shape is drawn faint with a dashed edge, so the DM can tell it is hidden at a glance.
+    const base = d.dm_only ? 0.5 : 1;
+    ctx.globalAlpha = base;
+    if (d.dm_only) ctx.setLineDash([Math.max(6, canvas.width / 160), Math.max(5, canvas.width / 200)]);
     ctx.strokeStyle = d.color;
     ctx.fillStyle = d.color;
     ctx.lineWidth = Math.max(2, canvas.width / 450);
@@ -346,12 +413,12 @@
 
     const hasFill = (d.fill_opacity || 0) > 0.001;
     if (d.kind === 'rect') {
-      if (hasFill) { ctx.globalAlpha = d.fill_opacity; ctx.fillRect(-w / 2, -h / 2, w, h); ctx.globalAlpha = 1; }
+      if (hasFill) { ctx.globalAlpha = d.fill_opacity * base; ctx.fillRect(-w / 2, -h / 2, w, h); ctx.globalAlpha = base; }
       ctx.strokeRect(-w / 2, -h / 2, w, h);
     } else if (d.kind === 'oval') {
       ctx.beginPath();
       ctx.ellipse(0, 0, Math.max(0.01, Math.abs(w / 2)), Math.max(0.01, Math.abs(h / 2)), 0, 0, Math.PI * 2);
-      if (hasFill) { ctx.globalAlpha = d.fill_opacity; ctx.fill(); ctx.globalAlpha = 1; }
+      if (hasFill) { ctx.globalAlpha = d.fill_opacity * base; ctx.fill(); ctx.globalAlpha = base; }
       ctx.stroke();
     } else if (d.kind === 'line') {
       const g = d.data || {};
@@ -374,7 +441,7 @@
       ctx.moveTo(0, 0);
       ctx.arc(0, 0, Math.max(0.01, r), -sweep / 2, sweep / 2);
       ctx.closePath();
-      if (hasFill) { ctx.globalAlpha = d.fill_opacity; ctx.fill(); ctx.globalAlpha = 1; }
+      if (hasFill) { ctx.globalAlpha = d.fill_opacity * base; ctx.fill(); ctx.globalAlpha = base; }
       ctx.stroke();
     }
     ctx.restore();
@@ -472,6 +539,7 @@
     if (!layer) return;
     const angleShapes = drawings.filter((d) => d.kind === 'angle');
     if (previewShape && previewShape.kind === 'angle') angleShapes.push(previewShape);
+    if (live) live.drafts().forEach((d) => { if (d.kind === 'angle') angleShapes.push(d); });
     layer.innerHTML = angleShapes.map((d) => {
       const sweepDeg = Math.round((d.data && d.data.sweepDeg) || 60);
       const labelPos = localOffsetToNatural(d, d.w * 0.45, 0);
@@ -485,7 +553,8 @@
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     if (bgLoaded) ctx.drawImage(bgImage, 0, 0, canvas.width, canvas.height);
     drawGrid();
-    drawings.forEach(drawShape);
+    drawings.forEach((d) => drawShape(live ? live.shapeView(d) : d));
+    if (live) live.drafts().forEach(drawShape);                 // other people's shapes while they are still drawing them
     if (previewShape) drawShape(previewShape);
     drawSelectionOverlay();
     drawLockHoverIcon();
@@ -496,14 +565,14 @@
   // Data loading
   // ---------------------------------------------------------------------
   async function loadDrawings() {
-    const res = await fetch(`/api/maps/${mapId}/drawings`);
+    const res = await fetch(`/campaigns/${window.CAMPAIGN_ID}/api/maps/${mapId}/drawings`);
     drawings = await res.json();
     redraw();
   }
 
   async function loadPins() {
     if (activeDrag && (activeDrag.type === 'move-pin' || activeDrag.type === 'resize-pin' || activeDrag.type === 'rotate-pin')) return;
-    const res = await fetch(`/api/maps/${mapId}/pins`);
+    const res = await fetch(`/campaigns/${window.CAMPAIGN_ID}/api/maps/${mapId}/pins`);
     pins = await res.json();
     renderPins();
   }
@@ -518,29 +587,33 @@
     const hPct = (gridSize * scale / naturalHeight) * 100;
     const leftPct = (p.x / naturalWidth) * 100;
     const topPct = (p.y / naturalHeight) * 100;
-    const borderColor = isChar ? (p.group_color || '#c9a24b') : '#c9a24b';
+    const borderColor = isChar ? safeColor(p.group_color, '#c9a24b') : '#c9a24b';
     const dead = isChar && p.is_dead;
     const avatarInner = isChar
-      ? (p.avatar_path ? `<img src="/uploads/${p.avatar_path}" alt="">` : USER_FALLBACK_ICON)
+      ? (p.avatar_path ? `<img src="/uploads/${escapeHtml(p.avatar_path)}" alt="">` : USER_FALLBACK_ICON)
       : `<img src="${PROP_ICON_SRC[p.icon_key] || PROP_ICON_SRC.paw}" alt="" class="prop-icon-img">`;
-    const label = isChar ? escapeHtml(p.char_name || '') : escapeHtml(p.custom_name || p.icon_key || 'Marker');
-    const unlockOverlay = p.locked ? `<button type="button" class="pin-unlock-icon" data-unlock-pin="${p.id}" title="Unlock">${UNLOCK_SVG}</button>` : '';
+    const label = isChar ? classIconHtml(p.class_key) + escapeHtml(p.char_name || '') : escapeHtml(p.custom_name || p.icon_key || 'Marker');
+    const mine = canMovePin(p);
+    const ownerTip = p.owner_name ? `Assigned to ${p.owner_name}` : (window.IS_DM ? 'Not assigned: only you can move it' : '');
+    const unlockOverlay = (p.locked && mine) ? `<button type="button" class="pin-unlock-icon" data-unlock-pin="${p.id}" title="Unlock">${UNLOCK_SVG}</button>` : '';
     // The label sits on `.map-pin` itself (never rotated); only the inner
     // `.map-pin-visual` circle spins, so names stay upright and in place.
     return `
-      <div class="map-pin" data-pin-id="${p.id}" data-pin-type="${p.pin_type}" data-locked="${!!p.locked}"
-           data-character-id="${p.character_id || ''}"
+      <div class="map-pin${mine ? '' : ' pin-not-yours'}${p.dm_only ? ' is-dm-only' : ''}" data-pin-id="${p.id}" data-pin-type="${escapeHtml(p.pin_type)}" data-locked="${!!p.locked}" title="${escapeHtml(ownerTip)}"
+           data-character-id="${escapeHtml(p.character_id || '')}" data-x="${p.x}" data-y="${p.y}"
            style="left:${leftPct}%; top:${topPct}%; width:${wPct}%; height:${hPct}%;">
         <div class="map-pin-visual ${dead ? 'is-dead' : ''}" style="border-color:${borderColor}; transform: rotate(${p.rotation || 0}deg);">
           <div class="map-pin-avatar">${avatarInner}</div>
         </div>
-        <span class="map-pin-label">${label}</span>
+        <span class="map-pin-label">${label}${p.owner_name && window.IS_DM ? `<small class="pin-owner-chip">${escapeHtml(p.owner_name)}</small>` : ''}</span>
         ${unlockOverlay}
       </div>`;
   }
 
   function renderPins() {
     pinLayer.innerHTML = pins.map(pinMarkup).join('');
+    if (typeof renderRoster === 'function') renderRoster();
+    markFoggedPins();
     if (selectedPinId) positionPinBubble(selectedPinId);
   }
 
@@ -568,6 +641,27 @@
     if (visual) visual.style.transform = `rotate(${pin.rotation || 0}deg)`;
   }
 
+  // ---- Bubble size follows what is on screen ----
+  // The token menu and the shape bubble used to be a fixed size, so on a narrow phone (tiny map) they swamped the
+  // tokens and sideways (bigger map) they looked small.  Both now scale with how big one grid cell really is on
+  // screen, which already includes the zoom; the bubble docked on a phone also follows the screen width.
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  function cellOnScreen() {
+    const w = stageWrap.getBoundingClientRect().width;
+    return naturalWidth && gridSize ? gridSize * (w / naturalWidth) * zoomLevel : 40;
+  }
+  function stageBubbleScale() { return clamp(cellOnScreen() / 36, 0.8, 1.25); }   // 1 = a cell of 36 screen px
+  function dockedBubbleScale() {
+    const zoomNudge = clamp(1 + (zoomLevel - 1) * 0.12, 0.92, 1.1);
+    return clamp(window.innerWidth / 430, 0.9, 1.2) * zoomNudge;
+  }
+  function applyBubbleScale() {
+    const local = stageBubbleScale() / zoomLevel;                    // the stage itself is scaled by the zoom
+    pinBubble.style.setProperty('--k', local.toFixed(3));
+    shapeBubble.style.setProperty('--k', (shapeBubble.classList.contains('is-docked') ? dockedBubbleScale() : local).toFixed(3));
+    return local;
+  }
+
   function positionPinBubble(pinId) {
     const el = pinLayer.querySelector(`[data-pin-id="${pinId}"]`);
     const pin = pins.find((p) => p.id === pinId);
@@ -580,10 +674,129 @@
     const topPx = (pin.y / naturalHeight) * wrapRect.height;
     const halfHeightPx = ((gridSize * (pin.scale || 1)) / naturalHeight) * wrapRect.height / 2;
     pinBubble.style.left = `${leftPx}px`;
-    pinBubble.style.top = `${topPx - halfHeightPx - 14}px`;
+    pinBubble.style.top = `${topPx}px`;
     pinBubble.hidden = false;
-    pinViewBtn.style.display = pin.pin_type === 'character' ? '' : 'none';
+    syncHideButton(pinHideBtn, pin.dm_only);
+    // Players can open an NPC pin's details too -- the detail endpoint
+    // returns notes only for them (stats are withheld server-side).
+    pinViewBtn.style.display = (pin.pin_type === 'character') ? '' : 'none';
+    pinDeleteBtn.style.display = (pin.pin_type === 'character' && !window.IS_DM) ? 'none' : '';
     pinRenameBtn.style.display = pin.pin_type === 'character' ? 'none' : '';
+    // A token this person may not move is view-only: no resize / rotate / lock / delete / rename.
+    if (!canMovePin(pin)) {
+      [pinRenameBtn, pinResizeBtn, pinRotateBtn, pinLockBtn, pinDeleteBtn].forEach((b) => { b.style.display = 'none'; });
+    } else {
+      [pinResizeBtn, pinRotateBtn, pinLockBtn].forEach((b) => { b.style.display = ''; });
+    }
+    if (pinOwnerBtn) {
+      pinOwnerBtn.classList.toggle('has-owner', pin.owner_user_id != null);
+      pinOwnerBtn.title = pin.owner_name ? `Assigned to ${pin.owner_name}` : 'Assign to a player';
+      closeOwnerMenu();
+    }
+    if (pinPcNpcToggle) {
+      const isFamiliar = pin.pin_type === 'prop' && !!pin.participant_id;
+      pinPcNpcToggle.style.display = isFamiliar ? '' : 'none';
+      if (isFamiliar) {
+        pinPcNpcToggle.textContent = pin.is_npc ? 'NPC' : 'PC';
+        pinPcNpcToggle.title = pin.is_npc
+          ? 'Currently an NPC (stats hidden from players) — click to make it a PC'
+          : 'Currently a PC (stats visible to players) — click to make it an NPC';
+      }
+    }
+    layoutPinRadial(leftPx, topPx, halfHeightPx, wrapRect.width, wrapRect.height, applyBubbleScale());
+  }
+
+  // Fan the visible buttons out on an arc around the token.  The arc opens towards whichever side has room
+  // (above, below, right, left -- in that order of preference) so no button is ever pushed off the map.
+  // The part of the map that is actually on screen (zoom, pan, page scroll and the phone bars all taken into account),
+  // in the stage's own pixels -- the token menu fans out inside THIS, not just inside the whole map.
+  function visibleStageBox(stageW, stageH) {
+    const r = stageWrap.getBoundingClientRect();
+    let sTop = 0, sBottom = window.innerHeight;
+    const nav = document.querySelector('.sidebar-nav'), bar = document.querySelector('.sidebar');
+    if (nav && getComputedStyle(nav).position === 'fixed') { const t = nav.getBoundingClientRect().top; if (t > 0) sBottom = Math.min(sBottom, t); }
+    if (bar) { const br = bar.getBoundingClientRect(); if (br.width > window.innerWidth * 0.9) sTop = Math.max(0, br.bottom); }
+    const lx = (sx) => (sx - r.left - panX) / zoomLevel;
+    const ly = (sy) => (sy - r.top - panY) / zoomLevel;
+    const box = { x0: Math.max(0, lx(0)), x1: Math.min(stageW, lx(window.innerWidth)), y0: Math.max(0, ly(sTop)), y1: Math.min(stageH, ly(sBottom)) };
+    return (box.x1 - box.x0 > 60 && box.y1 - box.y0 > 60) ? box : { x0: 0, x1: stageW, y0: 0, y1: stageH };
+  }
+
+  function layoutPinRadial(cx, cy, halfPx, stageW, stageH, k = 1) {
+    const vis = visibleStageBox(stageW, stageH);
+    const items = Array.from(pinBubble.children).filter((c) => c.style.display !== 'none');
+    const n = items.length;
+    if (!n) return;
+    const BTN = 36 * k, GAP = 6 * k, PAD = BTN / 2 + 4;
+    const baseSpan = Math.min(Math.PI * 1.35, Math.max(Math.PI * 0.5, (n - 1) * 0.5));
+    const baseR = Math.max(halfPx + 26 * k, ((n - 1) * (BTN + GAP)) / baseSpan);
+    const Q = Math.PI / 2, D = Math.PI / 4;
+    // [name, centre angle, reversed?, span, radius].  reversed arcs run the other way round so the order always
+    // reads left-to-right (above/below) or top-to-bottom (right/left).  Tight spots (a corner) fall back to
+    // a quarter circle on a wider radius, which fits where a wide arc cannot.
+    const tightR = Math.max(baseR, ((n - 1) * (BTN + GAP)) / Q);
+    // A full ring round the token is the most compact shape of all, so it comes before the wide quarter-circle fallbacks.
+    const ringSpan = n > 1 ? (Math.PI * 2 * (n - 1)) / n : 0, ringR = Math.max(halfPx + BTN * 0.85, (n * (BTN + GAP)) / (Math.PI * 2));
+    const ring = (start) => ['ring', start + ringSpan / 2, false, ringSpan, ringR];
+    const cands = [
+      ['top', -Q, false, baseSpan, baseR], ['bottom', Q, true, baseSpan, baseR],
+      ['right', 0, false, baseSpan, baseR], ['left', Math.PI, true, baseSpan, baseR],
+      ring(-Q), ring(0), ring(Q), ring(Math.PI),
+      ['top', -Q, false, Q, tightR], ['bottom', Q, true, Q, tightR], ['right', 0, false, Q, tightR], ['left', Math.PI, true, Q, tightR],
+      ['top-right', -D, false, Q, tightR], ['bottom-right', D, false, Q, tightR],
+      ['bottom-left', Math.PI - D, true, Q, tightR], ['top-left', -Math.PI + D, true, Q, tightR],
+    ];
+    const angle = (c, i) => {
+      const t = n === 1 ? 0.5 : i / (n - 1);
+      return c[2] ? c[1] + c[3] / 2 - c[3] * t : c[1] - c[3] / 2 + c[3] * t;
+    };
+    let best = null;
+    for (const c of cands) {
+      let outside = 0;
+      for (let i = 0; i < n; i++) {
+        const a = angle(c, i);
+        const x = cx + Math.cos(a) * c[4], y = cy + Math.sin(a) * c[4];
+        if (x < vis.x0 + PAD || x > vis.x1 - PAD || y < vis.y0 + PAD || y > vis.y1 - PAD) outside += 1;
+      }
+      if (!best || outside < best.outside) best = { c, outside };
+      if (outside === 0) break;
+    }
+    const c = best.c;
+    pinBubble.dataset.side = c[0];
+    items.forEach((el, i) => {
+      const a = angle(c, i);
+      el.style.setProperty('--x', `${(Math.cos(a) * c[4]).toFixed(1)}px`);
+      el.style.setProperty('--y', `${(Math.sin(a) * c[4]).toFixed(1)}px`);
+      el.style.setProperty('--i', String(i));
+    });
+  }
+
+  // Open the owner list above the button when it fits inside the map, otherwise below it (or whichever side
+  // has more room), and slide it sideways if it would poke out of the map.
+  function placeOwnerMenu() {
+    const stage = stageWrap.getBoundingClientRect();
+    const btn = pinOwnerBtn.getBoundingClientRect();
+    const top = Math.max(stage.top, 0), bottom = Math.min(stage.bottom, window.innerHeight);
+    const left = Math.max(stage.left, 0), right = Math.min(stage.right, window.innerWidth);
+    pinOwnerMenu.style.maxHeight = '';
+    pinOwnerMenu.style.setProperty('--shift', '0px');
+    const need = pinOwnerMenu.offsetHeight + 12;
+    const roomAbove = btn.top - top, roomBelow = bottom - btn.bottom;
+    const up = roomAbove >= need || (roomBelow < need && roomAbove >= roomBelow);
+    pinOwnerMenu.dataset.dir = up ? 'up' : 'down';
+    const room = (up ? roomAbove : roomBelow) - 12;
+    if (room < pinOwnerMenu.offsetHeight) pinOwnerMenu.style.maxHeight = `${Math.max(80, room)}px`;
+    const m = pinOwnerMenu.getBoundingClientRect();
+    let shift = 0;
+    if (m.left < left + 6) shift = left + 6 - m.left;
+    else if (m.right > right - 6) shift = right - 6 - m.right;
+    pinOwnerMenu.style.setProperty('--shift', `${shift}px`);
+  }
+
+  function closeOwnerMenu() {
+    if (!pinOwnerMenu) return;
+    pinOwnerMenu.hidden = true;
+    pinOwnerBtn.setAttribute('aria-expanded', 'false');
   }
 
   function positionPinRenameBox(pinId) {
@@ -638,9 +851,28 @@
     if (selectedPinId != null) openPinRename(selectedPinId);
   });
 
+  // On a phone the shape's action bubble is docked at the bottom centre of the screen instead of floating beside
+  // the shape: it can never be cut off by the screen edge, hidden under a finger, or thrown off by zoom and pan.
+  const phoneBubbleQuery = window.matchMedia ? window.matchMedia('(max-width: 880px), (max-height: 500px) and (orientation: landscape)') : null;
+  const bubbleHome = shapeBubble.parentNode;
+  function dockShapeBubble(on) {
+    const host = on ? document.getElementById('map-content-area') : bubbleHome;
+    if (shapeBubble.parentNode !== host) host.appendChild(shapeBubble);     // out of the zoomed stage, so "fixed" means the screen
+    shapeBubble.classList.toggle('is-docked', on);
+    if (on) { shapeBubble.style.left = ''; shapeBubble.style.top = ''; shapeBubble.style.transform = ''; }
+  }
+  if (phoneBubbleQuery) {
+    dockShapeBubble(phoneBubbleQuery.matches);
+    const onChange = () => { dockShapeBubble(phoneBubbleQuery.matches); positionShapeBubble(); };
+    if (phoneBubbleQuery.addEventListener) phoneBubbleQuery.addEventListener('change', onChange);
+  }
+
   function positionShapeBubble() {
     const d = drawings.find((s) => s.id === selectedShapeId);
     if (!d) { shapeBubble.hidden = true; return; }
+    syncHideButton(shapeHideBtn, selectedShapeIds.size > 1 ? [...selectedShapeIds].every((id) => (drawings.find((x) => x.id === id) || {}).dm_only) : d.dm_only);
+    applyBubbleScale();
+    if (shapeBubble.classList.contains('is-docked')) { shapeBubble.hidden = false; return; }
     const wrapRect = stageWrap.getBoundingClientRect();
     // Angle shapes' adjust handles sit out at the full reach (radius w),
     // well beyond the shape's own small nominal bounding box — use a
@@ -674,7 +906,8 @@
     }
     shapeBubble.style.left = `${left}px`;
     shapeBubble.style.top = `${midY}px`;
-    shapeBubble.style.transform = `translate(${translateX}, -50%)`;
+    shapeBubble.style.transform = `translate(${translateX}, -50%) scale(${shapeBubble.style.getPropertyValue('--k') || 1})`;
+    shapeBubble.style.transformOrigin = translateX === '0%' ? '0% 50%' : '100% 50%';
   }
 
   // ---- Selection ----
@@ -843,10 +1076,10 @@
   // Persistence + undo/redo command factories
   // ---------------------------------------------------------------------
   function serializeShapeForCreate(d) {
-    return { kind: d.kind, data: d.data, cx: d.cx, cy: d.cy, w: d.w, h: d.h, rotation: d.rotation, color: d.color, fill: d.fill, fill_opacity: d.fill_opacity, locked: !!d.locked };
+    return { kind: d.kind, data: d.data, cx: d.cx, cy: d.cy, w: d.w, h: d.h, rotation: d.rotation, color: d.color, fill: d.fill, fill_opacity: d.fill_opacity, locked: !!d.locked, dm_only: !!d.dm_only };
   }
   async function persistShapeFields(d, fields) {
-    await fetch(`/api/maps/${mapId}/drawings/${d.id}/update`, {
+    await fetch(`/campaigns/${window.CAMPAIGN_ID}/api/maps/${mapId}/drawings/${d.id}/update`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fields),
     });
   }
@@ -863,7 +1096,8 @@
     } else if (shapeToSave.kind !== 'angle' && Math.hypot(shapeToSave.w, shapeToSave.h) < 4) {
       return;
     }
-    const res = await fetch(`/api/maps/${mapId}/drawings`, {
+    if (window.IS_DM && newObjectsHidden) shapeToSave.dm_only = true;
+    const res = await fetch(`/campaigns/${window.CAMPAIGN_ID}/api/maps/${mapId}/drawings`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(serializeShapeForCreate(shapeToSave)),
     });
     const json = await res.json();
@@ -877,14 +1111,14 @@
     return {
       label: 'add-shape',
       undo: async () => {
-        await fetch(`/api/maps/${mapId}/drawings/${d.id}/delete`, { method: 'POST' });
+        await fetch(`/campaigns/${window.CAMPAIGN_ID}/api/maps/${mapId}/drawings/${d.id}/delete`, { method: 'POST' });
         const idx = drawings.findIndex((s) => s.id === d.id);
         if (idx >= 0) drawings.splice(idx, 1);
         if (selectedShapeId === d.id) deselectShape();
         redraw();
       },
       redo: async () => {
-        const res = await fetch(`/api/maps/${mapId}/drawings`, {
+        const res = await fetch(`/campaigns/${window.CAMPAIGN_ID}/api/maps/${mapId}/drawings`, {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(serializeShapeForCreate(d)),
         });
         const json = await res.json();
@@ -898,7 +1132,7 @@
     return {
       label: 'delete-shape',
       undo: async () => {
-        const res = await fetch(`/api/maps/${mapId}/drawings`, {
+        const res = await fetch(`/campaigns/${window.CAMPAIGN_ID}/api/maps/${mapId}/drawings`, {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(serializeShapeForCreate(d)),
         });
         const json = await res.json();
@@ -907,7 +1141,7 @@
         redraw();
       },
       redo: async () => {
-        await fetch(`/api/maps/${mapId}/drawings/${d.id}/delete`, { method: 'POST' });
+        await fetch(`/campaigns/${window.CAMPAIGN_ID}/api/maps/${mapId}/drawings/${d.id}/delete`, { method: 'POST' });
         const idx = drawings.findIndex((s) => s.id === d.id);
         if (idx >= 0) drawings.splice(idx, 1);
         if (selectedShapeId === d.id) deselectShape();
@@ -917,7 +1151,7 @@
   }
   async function deleteShape(d) {
     const index = drawings.findIndex((s) => s.id === d.id);
-    await fetch(`/api/maps/${mapId}/drawings/${d.id}/delete`, { method: 'POST' });
+    await fetch(`/campaigns/${window.CAMPAIGN_ID}/api/maps/${mapId}/drawings/${d.id}/delete`, { method: 'POST' });
     drawings.splice(index, 1);
     if (selectedShapeId === d.id) deselectShape();
     redraw();
@@ -925,10 +1159,10 @@
   }
 
   function serializePinForCreate(p) {
-    return { pin_type: p.pin_type, icon_key: p.icon_key, x: p.x, y: p.y, scale: p.scale || 1, rotation: p.rotation || 0, locked: !!p.locked };
+    return { pin_type: p.pin_type, icon_key: p.icon_key, character_id: p.character_id || null, custom_name: p.pin_type === 'prop' ? (p.custom_name || null) : null, x: p.x, y: p.y, scale: p.scale || 1, rotation: p.rotation || 0, locked: !!p.locked, dm_only: !!p.dm_only };
   }
   async function persistPinFields(p, fields) {
-    await fetch(`/api/maps/${mapId}/pins/${p.id}/update`, {
+    await fetch(`/campaigns/${window.CAMPAIGN_ID}/api/maps/${mapId}/pins/${p.id}/update`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fields),
     });
   }
@@ -943,14 +1177,14 @@
     return {
       label: 'add-pin',
       undo: async () => {
-        await fetch(`/api/maps/${mapId}/pins/${p.id}/delete`, { method: 'POST' });
+        await fetch(`/campaigns/${window.CAMPAIGN_ID}/api/maps/${mapId}/pins/${p.id}/delete`, { method: 'POST' });
         const idx = pins.findIndex((x) => x.id === p.id);
         if (idx >= 0) pins.splice(idx, 1);
         if (selectedPinId === p.id) deselectPin();
         renderPins();
       },
       redo: async () => {
-        const res = await fetch(`/api/maps/${mapId}/pins`, {
+        const res = await fetch(`/campaigns/${window.CAMPAIGN_ID}/api/maps/${mapId}/pins`, {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(serializePinForCreate(p)),
         });
         const json = await res.json();
@@ -964,7 +1198,7 @@
     return {
       label: 'delete-pin',
       undo: async () => {
-        const res = await fetch(`/api/maps/${mapId}/pins`, {
+        const res = await fetch(`/campaigns/${window.CAMPAIGN_ID}/api/maps/${mapId}/pins`, {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(serializePinForCreate(p)),
         });
         const json = await res.json();
@@ -973,7 +1207,7 @@
         renderPins();
       },
       redo: async () => {
-        await fetch(`/api/maps/${mapId}/pins/${p.id}/delete`, { method: 'POST' });
+        await fetch(`/campaigns/${window.CAMPAIGN_ID}/api/maps/${mapId}/pins/${p.id}/delete`, { method: 'POST' });
         const idx = pins.findIndex((x) => x.id === p.id);
         if (idx >= 0) pins.splice(idx, 1);
         if (selectedPinId === p.id) deselectPin();
@@ -982,8 +1216,15 @@
     };
   }
   async function deletePinObj(pin) {
+    if (pin.pin_type === 'character') {
+      if (!window.IS_DM) return;                              // taking a character off the map is the DM's call
+      if (linkedToBattle && pin.participant_id) {
+        const ok = await window.confirmAction(`Remove ${pin.char_name || 'this character'} from the map and the battle?`);
+        if (!ok) return;
+      }
+    }
     const index = pins.findIndex((p) => p.id === pin.id);
-    await fetch(`/api/maps/${mapId}/pins/${pin.id}/delete`, { method: 'POST' });
+    await fetch(`/campaigns/${window.CAMPAIGN_ID}/api/maps/${mapId}/pins/${pin.id}/delete`, { method: 'POST' });
     pins.splice(index, 1);
     if (selectedPinId === pin.id) deselectPin();
     renderPins();
@@ -1075,15 +1316,19 @@
     if (unlockBtn) {
       e.preventDefault();
       e.stopPropagation();
+      if (readOnly()) return;
       const pinId = Number(unlockBtn.dataset.unlockPin);
       const pin = pins.find((p) => p.id === pinId);
-      if (pin) unlockPin(pin);
+      if (pin && canMovePin(pin)) unlockPin(pin);
       return;
     }
     const el = e.target.closest('.map-pin');
     if (!el) return;
     const pin = pins.find((p) => String(p.id) === el.dataset.pinId);
     if (!pin) return;
+    // A Player on a locked map can still click a pin to view it (subject
+    // to the server's own NPC-detail redaction) -- just not drag/erase it.
+    if (readOnly() || !canMovePin(pin)) { e.preventDefault(); selectPin(pin.id); return; }
     if (pin.locked) return; // locked pins can't be selected, dragged, or erased
     if (currentTool === 'eraser') { e.preventDefault(); deletePinObj(pin); return; }
     if (currentTool !== 'select') return;
@@ -1120,6 +1365,57 @@
     e.stopPropagation();
   });
 
+  // ---- Hide from players (DM only).  The server never sends a hidden object to a Player; this just flips the flag.
+  const HIDE_TITLE = { on: 'Hidden from players. Click to show', off: 'Hide from players' };
+  function syncHideButton(btn, hidden) {
+    if (!btn) return;
+    btn.classList.toggle('is-on', !!hidden);
+    btn.setAttribute('aria-pressed', hidden ? 'true' : 'false');
+    btn.title = hidden ? HIDE_TITLE.on : HIDE_TITLE.off;
+  }
+  async function setShapeHidden(d, hidden) {
+    const before = { dm_only: !!d.dm_only }, after = { dm_only: !!hidden };
+    d.dm_only = !!hidden;
+    redraw();
+    await persistShapeFields(d, after);
+    pushCommand({
+      label: 'hide-shape',
+      undo: async () => { d.dm_only = before.dm_only; await persistShapeFields(d, before); redraw(); syncHideButton(shapeHideBtn, d.dm_only); },
+      redo: async () => { d.dm_only = after.dm_only; await persistShapeFields(d, after); redraw(); syncHideButton(shapeHideBtn, d.dm_only); },
+    });
+  }
+  async function setPinHidden(p, hidden) {
+    const before = { dm_only: !!p.dm_only }, after = { dm_only: !!hidden };
+    p.dm_only = !!hidden;
+    renderPins();
+    await persistPinFields(p, after);
+    pushCommand({
+      label: 'hide-pin',
+      undo: async () => { p.dm_only = before.dm_only; await persistPinFields(p, before); renderPins(); syncHideButton(pinHideBtn, p.dm_only); },
+      redo: async () => { p.dm_only = after.dm_only; await persistPinFields(p, after); renderPins(); syncHideButton(pinHideBtn, p.dm_only); },
+    });
+  }
+  if (shapeHideBtn) shapeHideBtn.addEventListener('click', async () => {
+    const ids = selectedShapeIds.size ? [...selectedShapeIds] : (selectedShapeId != null ? [selectedShapeId] : []);
+    const picked = ids.map((id) => drawings.find((s) => s.id === id)).filter(Boolean);
+    if (!picked.length) return;
+    const hide = !picked.every((d) => d.dm_only);               // a mixed selection hides everything first
+    for (const d of picked) if (!!d.dm_only !== hide) await setShapeHidden(d, hide);
+    syncHideButton(shapeHideBtn, hide);
+  });
+  if (pinHideBtn) pinHideBtn.addEventListener('click', async () => {
+    const pin = pins.find((p) => p.id === selectedPinId);
+    if (!pin) return;
+    await setPinHidden(pin, !pin.dm_only);
+    syncHideButton(pinHideBtn, pin.dm_only);
+  });
+  if (newHiddenBtn) newHiddenBtn.addEventListener('click', () => {
+    newObjectsHidden = !newObjectsHidden;
+    newHiddenBtn.classList.toggle('is-on', newObjectsHidden);
+    newHiddenBtn.setAttribute('aria-pressed', newObjectsHidden ? 'true' : 'false');
+    newHiddenBtn.title = newObjectsHidden ? 'New drawings and tokens start hidden from players. Click to turn off' : 'New drawings and tokens are visible to players. Click to start them hidden';
+  });
+
   pinLockBtn.addEventListener('click', async () => {
     const pin = pins.find((p) => p.id === selectedPinId);
     if (!pin) return;
@@ -1136,49 +1432,70 @@
   pinViewBtn.addEventListener('click', () => {
     if (!selectedPinId) return;
     const pin = pins.find((p) => p.id === selectedPinId);
-    if (pin && pin.character_id) openDetailModal(pin.character_id);
+    if (pin && pin.character_id) openDetailModal(pin.character_id, pin.participant_id);
   });
+
+  if (pinOwnerBtn) {
+    const members = Array.isArray(initData.members) ? initData.members : [];
+    function renderOwnerMenu() {
+      const pin = pins.find((p) => p.id === selectedPinId);
+      const cur = pin && pin.owner_user_id != null ? Number(pin.owner_user_id) : null;
+      const opts = [{ id: null, name: 'Unassigned (DM only)' }, ...members.map((m) => ({ id: Number(m.id), name: m.username }))];
+      pinOwnerMenu.innerHTML = opts.map((o) =>
+        `<button type="button" role="menuitemradio" class="pin-owner-opt${o.id === cur ? ' is-current' : ''}" aria-checked="${o.id === cur}" data-owner="${o.id == null ? '' : o.id}">${escapeHtml(o.name)}</button>`).join('');
+    }
+    pinOwnerBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!pinOwnerMenu.hidden) { closeOwnerMenu(); return; }
+      renderOwnerMenu();
+      pinOwnerMenu.hidden = false;
+      placeOwnerMenu();
+      pinOwnerBtn.setAttribute('aria-expanded', 'true');
+    });
+    pinOwnerMenu.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const opt = e.target.closest('.pin-owner-opt');
+      if (!opt) return;
+      const pin = pins.find((p) => p.id === selectedPinId);
+      if (!pin) return;
+      const ownerId = opt.dataset.owner === '' ? null : Number(opt.dataset.owner);
+      closeOwnerMenu();
+      const res = await fetch(`/campaigns/${window.CAMPAIGN_ID}/api/maps/${mapId}/pins/${pin.id}/update`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ owner_user_id: ownerId }),
+      });
+      if (!res.ok) return;
+      pin.owner_user_id = ownerId;
+      const m = members.find((x) => Number(x.id) === ownerId);
+      pin.owner_name = m ? m.username : null;
+      pinOwnerBtn.classList.toggle('has-owner', ownerId != null);
+      pinOwnerBtn.title = pin.owner_name ? `Assigned to ${pin.owner_name}` : 'Assign to a player';
+      renderPins();
+    });
+    document.addEventListener('click', (e) => { if (!e.target.closest('#pin-owner-wrap')) closeOwnerMenu(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeOwnerMenu(); });
+  }
+
+  if (pinPcNpcToggle) {
+    pinPcNpcToggle.addEventListener('click', async () => {
+      const pin = pins.find((p) => p.id === selectedPinId);
+      if (!pin) return;
+      const nextIsNpc = !pin.is_npc;
+      await fetch(`/campaigns/${window.CAMPAIGN_ID}/api/maps/${mapId}/pins/${pin.id}/update`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ is_npc: nextIsNpc }),
+      });
+      pin.is_npc = nextIsNpc;
+      positionPinBubble(pin.id);
+    });
+  }
 
   // ---------------------------------------------------------------------
   // Detail modal (mirrors the battle screen's character viewer)
   // ---------------------------------------------------------------------
   const detailModal = document.getElementById('detail-modal');
-  const detailTitle = document.getElementById('detail-modal-title');
-  const detailBody = document.getElementById('detail-modal-body');
 
-  async function openDetailModal(characterId) {
-    const res = await fetch(`/api/characters/${characterId}/detail`);
-    const c = await res.json();
-    detailTitle.textContent = c.name;
-    const sheetsHtml = c.sheets.length
-      ? `<div class="sheet-thumbs">${c.sheets.map((s) => `<div class="sheet-thumb"><img src="/uploads/${s.image_path}" data-lightbox-src="/uploads/${s.image_path}"></div>`).join('')}</div>`
-      : `<p class="hint-text">No sheet images attached.</p>`;
-    detailBody.innerHTML = `
-      <div class="detail-header">
-        <div class="avatar-frame" style="width:72px;height:72px;">${c.avatar_path ? `<img src="/uploads/${c.avatar_path}">` : ''}</div>
-        <div>
-          <div class="dossier-name">${escapeHtml(c.name)}</div>
-          <div class="dossier-meta">Lvl ${c.level} &middot; ${c.group_name || 'Ungrouped'}</div>
-        </div>
-      </div>
-      <div class="dossier-stats" style="margin-top:16px;">
-        <div class="stat-pill"><span class="val">${c.str_score}</span><span class="lbl">STR</span></div>
-        <div class="stat-pill"><span class="val">${c.dex_score}</span><span class="lbl">DEX</span></div>
-        <div class="stat-pill"><span class="val">${c.con_score}</span><span class="lbl">CON</span></div>
-        <div class="stat-pill"><span class="val">${c.int_score}</span><span class="lbl">INT</span></div>
-        <div class="stat-pill"><span class="val">${c.wis_score}</span><span class="lbl">WIS</span></div>
-        <div class="stat-pill"><span class="val">${c.cha_score}</span><span class="lbl">CHA</span></div>
-      </div>
-      <div class="dossier-hp-ac" style="margin-top:12px;">
-        <span class="badge-hp">${c.max_hp} HP</span>
-        <span class="badge-ac">AC ${c.armor_class}</span>
-      </div>
-      <div class="detail-notes">${c.notes_html || '<em>No notes recorded.</em>'}</div>
-      <div class="form-section-title" style="margin-top:18px;">Sheets</div>
-      ${sheetsHtml}
-    `;
-    detailModal.hidden = false;
-  }
+  function openDetailModal(characterId, participantId) { return window.CharPeek.open(characterId, participantId); }
   document.getElementById('close-detail-modal').addEventListener('click', () => { detailModal.hidden = true; });
   detailModal.addEventListener('click', (e) => { if (e.target === detailModal) detailModal.hidden = true; });
 
@@ -1262,10 +1579,15 @@
       document.querySelectorAll('.map-tool-btn[data-tool]').forEach((b) => b.classList.remove('active'));
       btn.classList.add('active');
       currentTool = btn.dataset.tool;
+      stopPlacingCharacter();
       deselectPin();
       deselectShape();
       canvas.classList.toggle('tool-eraser', currentTool === 'eraser');
-      pinLayer.classList.toggle('draw-mode', SHAPE_TOOLS.includes(currentTool));
+      pinLayer.classList.toggle('draw-mode', SHAPE_TOOLS.includes(currentTool) || isFogTool(currentTool));
+      if (fogOptions) fogOptions.hidden = !isFogTool(currentTool);
+      canvas.classList.toggle('tool-fog', isFogTool(currentTool));
+      if (fog && isFogTool(currentTool)) fog.setMode(currentTool === 'fog-erase' ? 'erase' : 'paint');
+      if (fog && !isFogTool(currentTool)) fog.showRing(false);
       angleDrawState = null;
       previewShape = null;
       if (['line', 'rect', 'oval'].includes(currentTool)) {
@@ -1324,7 +1646,7 @@
     const ok = window.confirmAction ? await window.confirmAction('Clear all drawings on this map?') : confirm('Clear all drawings on this map?');
     if (!ok) return;
     const snapshot = drawings.map((d) => ({ ...d }));
-    await fetch(`/api/maps/${mapId}/drawings/clear`, { method: 'POST' });
+    await fetch(`/campaigns/${window.CAMPAIGN_ID}/api/maps/${mapId}/drawings/clear`, { method: 'POST' });
     drawings = [];
     deselectShape();
     redraw();
@@ -1333,7 +1655,7 @@
       undo: async () => {
         const restored = [];
         for (const s of snapshot) {
-          const res = await fetch(`/api/maps/${mapId}/drawings`, {
+          const res = await fetch(`/campaigns/${window.CAMPAIGN_ID}/api/maps/${mapId}/drawings`, {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(serializeShapeForCreate(s)),
           });
           const json = await res.json();
@@ -1343,7 +1665,7 @@
         redraw();
       },
       redo: async () => {
-        await fetch(`/api/maps/${mapId}/drawings/clear`, { method: 'POST' });
+        await fetch(`/campaigns/${window.CAMPAIGN_ID}/api/maps/${mapId}/drawings/clear`, { method: 'POST' });
         drawings = [];
         deselectShape();
         redraw();
@@ -1351,20 +1673,136 @@
     });
   });
 
-  document.getElementById('link-battle-checkbox').addEventListener('change', async (e) => {
-    linkedToBattle = e.target.checked;
-    await fetch(`/api/maps/${mapId}/settings`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ linked_to_battle: linkedToBattle }),
+  const linkBattleCheckbox = document.getElementById('link-battle-checkbox');
+  if (linkBattleCheckbox) {
+    linkBattleCheckbox.addEventListener('change', async (e) => {
+      linkedToBattle = e.target.checked;
+      await fetch(`/campaigns/${window.CAMPAIGN_ID}/api/maps/${mapId}/settings`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ linked_to_battle: linkedToBattle }),
+      });
+      await loadPins();
+      setupPolling();
     });
-    await loadPins();
-    setupPolling();
-  });
-
-  function setupPolling() {
-    if (pollTimer) clearInterval(pollTimer);
-    if (linkedToBattle) pollTimer = setInterval(loadPins, 4000);
   }
+
+  const lockMapCheckbox = document.getElementById('lock-map-checkbox');
+  if (lockMapCheckbox) {
+    lockMapCheckbox.addEventListener('change', async (e) => {
+      lockedForPlayers = e.target.checked;
+      await fetch(`/campaigns/${window.CAMPAIGN_ID}/api/maps/${mapId}/settings`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ locked_for_players: lockedForPlayers }),
+      });
+    });
+  }
+
+  // Live refresh is ONE visibility-aware poller (state + drawings + pins in a single
+  // request). Callers that used to restart the pin timer now just ask for a refresh.
+  function setupPolling() {
+    if (syncPoll) syncPoll.poke();
+  }
+
+  function applyMapLockVisuals() {
+    contentArea.classList.toggle('map-readonly', readOnly());
+    if (lockedBanner) lockedBanner.hidden = !lockedForPlayers;
+  }
+
+  // Every open map tab refreshes through ONE request to /sync (grid/lock state, drawings and,
+  // while linked to the battle, pins) so grid settings, the lock, the battle-link toggle,
+  // shapes and pins all take effect live. It runs through the shared LedgerPoll scheduler:
+  // paused while the tab is hidden, slower while nothing changes, instant on activity.
+  // Skipped while this tab's own grid-settings dialog is open so it can't clobber an
+  // in-progress edit, and shapes/pins are left alone mid-drag or mid-draw.
+  // Server data is compared with what is ON SCREEN, so a local edit that never reached
+  // the server is still corrected (the client edits optimistically and relies on this).
+  function applyMapState(s) {
+    let gridChanged = false;
+    if (fog) fog.onState(s);
+
+    const nowLocked = !!s.locked_for_players;
+    if (nowLocked !== lockedForPlayers) {
+      lockedForPlayers = nowLocked;
+      applyMapLockVisuals();
+      if (lockMapCheckbox) lockMapCheckbox.checked = lockedForPlayers;
+    }
+
+    const nowLinked = !!s.linked_to_battle;
+    if (nowLinked !== linkedToBattle) {
+      linkedToBattle = nowLinked;
+      if (linkBattleCheckbox) linkBattleCheckbox.checked = linkedToBattle;
+    }
+
+    if (s.grid_size !== gridSize) { gridSize = s.grid_size; gridChanged = true; }
+    if (s.grid_color !== gridColor) { gridColor = s.grid_color; gridChanged = true; }
+    if (!!s.grid_visible !== gridVisible) { gridVisible = !!s.grid_visible; gridChanged = true; }
+    if (s.grid_offset_x !== gridOffsetX) { gridOffsetX = s.grid_offset_x; gridChanged = true; }
+    if (s.grid_offset_y !== gridOffsetY) { gridOffsetY = s.grid_offset_y; gridChanged = true; }
+    if (!!s.snap_to_grid !== snapToGrid) { snapToGrid = !!s.snap_to_grid; }
+    if (gridChanged) { renderPins(); redraw(); }
+  }
+
+  let lastSyncSig = '';
+  syncPoll = LedgerPoll.every(async () => {
+    if (!setupOverlay.hidden) return 'skip';
+    const res = await fetch(`/campaigns/${window.CAMPAIGN_ID}/api/maps/${mapId}/sync`);
+    if (!res.ok) return false;
+    const d = await res.json();
+    const sig = JSON.stringify(d);
+    const serverChanged = sig !== lastSyncSig;
+    lastSyncSig = sig;
+
+    applyMapState(d.state);
+
+    if (!(activeDrag || previewShape) && JSON.stringify(d.drawings) !== JSON.stringify(drawings)) {
+      drawings = d.drawings;
+      if (live) live.savedStateArrived();
+      redraw();
+    }
+    const draggingPin = activeDrag && (activeDrag.type === 'move-pin' || activeDrag.type === 'resize-pin' || activeDrag.type === 'rotate-pin');
+    if (d.pins && !draggingPin && JSON.stringify(d.pins) !== JSON.stringify(pins)) {
+      pins = d.pins;
+      renderPins();
+    }
+    return serverChanged;
+  }, { base: 3000, max: 12000 });
+
+  // Real-time: a ping from the server means "something changed" -> refresh right now.  Polling above stays as the safety net.
+  if (window.LEDGER_REALTIME && window.LedgerRealtime) {
+    if (window.MapLive) {
+      live = window.MapLive.create({
+        mapId, fog,
+        pins: () => pins, drawings: () => drawings,
+        pinEl: (id) => pinLayer.querySelector(`[data-pin-id="${Number(id)}"]`),
+        stylePin: (id, el, p) => {
+          applyPinStyle(p, el);
+          el.dataset.x = p.x; el.dataset.y = p.y;
+          if (fog && !window.IS_DM) el.classList.toggle('pin-in-fog', fog.pointFogged(p.x, p.y));
+        },
+        restorePin: () => renderPins(),
+        draggingPin: (id) => !!(activeDrag && activeDrag.pin && activeDrag.pin.id === id),
+        draggingShape: (id) => !!(activeDrag && ((activeDrag.d && activeDrag.d.id === id) || (activeDrag.ids && activeDrag.ids.includes(id)))),
+        safeColor, finalizePenShape,
+        redraw: () => redraw(),
+      });
+    }
+    const conn = LedgerRealtime.connect(window.LEDGER_REALTIME, (p) => { if (p.s !== 'dice') syncPoll.poke(); }, live ? (m) => live.receive(m) : null);
+    if (live) live.attach(conn);
+  }
+
+  // What this person is moving or drawing is sent to everyone else as it happens (see map-live.js).  These two
+  // listeners only OBSERVE the gesture handlers above/below -- they never change what a gesture does.
+  window.addEventListener('mousemove', () => {
+    if (!live) return;
+    if (activeDrag) live.dragMoved(activeDrag);
+    else if (drawState && previewShape && !newObjectsHidden) live.draftMoved(previewShape, drawState.tool, drawState.points);
+    else if (angleDrawState && previewShape && !newObjectsHidden) live.draftMoved(previewShape, 'angle');
+  });
+  window.addEventListener('mouseup', () => {                    // capture phase: runs before the handler that finishes the gesture
+    if (!live) return;
+    if (activeDrag) live.dragEnded(activeDrag);
+    if (live.drafting()) live.draftEnded();
+  }, true);
 
   // ---------------------------------------------------------------------
   // Shape geometry helpers for the draw tools (shift = from-center, alt = 1:1 lock)
@@ -1426,6 +1864,8 @@
   let activeDrag = null;  // manipulating an existing shape or pin
 
   canvas.addEventListener('mousedown', (e) => {
+    if (readOnly()) return;
+    if (isFogTool(currentTool)) { if (fog && window.IS_DM && e.button === 0) fog.begin(e); return; }
     const pos = eventPos(e);
 
     if (currentTool === 'select') {
@@ -1508,6 +1948,10 @@
       return;
     }
 
+    if (currentTool === 'place-character') {
+      if (placingChar && e.button === 0) placeCharacter(pos);
+      return;
+    }
     if (currentTool.startsWith('prop-')) {
       const iconKey = currentTool.replace('prop-', '');
       placeProp(pos, iconKey);
@@ -1547,6 +1991,7 @@
   }
 
   canvas.addEventListener('mousemove', (e) => {
+    if (isFogTool(currentTool)) { if (fog && window.IS_DM) fog.move(e); return; }
     // Hover detection for the "click to unlock" icon (select tool only).
     if (currentTool === 'select' && !drawState && !activeDrag) {
       const pos = eventPos(e);
@@ -1724,6 +2169,7 @@
   });
 
   window.addEventListener('mouseup', async (e) => {
+    if (fog && fog.isPainting()) { fog.end(); return; }
     if (activeDrag) {
       const drag = activeDrag;
       activeDrag = null;
@@ -1813,14 +2259,169 @@
     await finalizeNewShape(shapeToSave);
   });
 
+  // ---------------------------------------------------------------------
+  // DM "Characters" tool: pick someone from the roster, then click the map to drop them. Works whether or not the
+  // map is linked to the battle (when linked, the server adds them to the battle too).
+  // ---------------------------------------------------------------------
+  const rosterEl = document.getElementById('map-roster-data');
+  const ROSTER = rosterEl ? JSON.parse(rosterEl.textContent || '[]') : [];
+  const rosterList = document.getElementById('roster-list');
+  const rosterSearch = document.getElementById('roster-search');
+  const placeHint = document.getElementById('place-hint');
+  const placeHintName = document.getElementById('place-hint-name');
+  const charactersTrigger = document.getElementById('characters-trigger');
+  let placingChar = null;
+
+  function renderRoster() {
+    if (!rosterList) return;
+    const needle = (rosterSearch.value || '').trim().toLowerCase();
+    const onMap = {};
+    pins.forEach((p) => { if (p.pin_type === 'character') onMap[p.character_id] = (onMap[p.character_id] || 0) + 1; });
+    const shown = ROSTER.filter((c) => !needle || c.name.toLowerCase().includes(needle));
+    if (!ROSTER.length) { rosterList.innerHTML = '<p class="roster-empty">No characters yet. Create one first.</p>'; return; }
+    if (!shown.length) { rosterList.innerHTML = '<p class="roster-empty">No character matches that name.</p>'; return; }
+    rosterList.innerHTML = shown.map((c) => `
+      <button type="button" draggable="true" class="roster-item${placingChar && placingChar.id === c.id ? ' is-picked' : ''}" data-roster-id="${Number(c.id)}">
+        <span class="roster-avatar" style="border-color:${safeColor(c.group_color, 'var(--hairline-strong)')}">${c.avatar_path ? `<img src="/uploads/${escapeHtml(c.avatar_path)}" alt="">` : USER_FALLBACK_ICON}</span>
+        <span class="roster-name">${classIconHtml(c.class_key)}${escapeHtml(c.name)}</span>
+        <span class="roster-meta">${c.is_npc ? '<span class="roster-tag">NPC</span>' : ''}${onMap[c.id] ? `<span class="roster-count" title="Already on this map">&times;${onMap[c.id]}</span>` : ''}</span>
+      </button>`).join('');
+  }
+
+  function updatePlaceHint() {
+    if (!placeHint) return;
+    placeHint.hidden = !placingChar;
+    const nameEl = document.getElementById('place-hint-name');
+    if (placingChar && nameEl) nameEl.textContent = placingChar.name;
+    canvas.classList.toggle('tool-place', !!placingChar);
+    renderRoster();
+  }
+  let placeFlashTimer = null;
+  function flashPlaceHint(message) {                           // a short-lived message in the same hint pill
+    if (!placeHint) return;
+    placeHint.textContent = message;
+    placeHint.hidden = false;
+    clearTimeout(placeFlashTimer);
+    placeFlashTimer = setTimeout(() => {
+      placeHint.innerHTML = 'Placing <strong id="place-hint-name"></strong> &middot; click the map to drop &middot; <strong>Esc</strong> to stop';
+      updatePlaceHint();
+    }, 3500);
+  }
+  function stopPlacingCharacter() {
+    if (!placingChar) return;
+    placingChar = null;
+    updatePlaceHint();
+  }
+  function startPlacingCharacter(character) {
+    placingChar = character;
+    document.querySelectorAll('.map-tool-btn[data-tool]').forEach((b) => b.classList.remove('active'));
+    currentTool = 'place-character';
+    deselectPin(); deselectShape();
+    canvas.classList.remove('tool-eraser', 'tool-fog');
+    pinLayer.classList.add('draw-mode');                      // tokens under the cursor must not swallow the drop click
+    if (fogOptions) fogOptions.hidden = true;
+    if (fog) fog.showRing(false);
+    angleDrawState = null; previewShape = null;
+    hideModifierHint();
+    document.querySelectorAll('.tool-flyout').forEach((f) => f.classList.remove('open'));
+    document.querySelectorAll('.flyout-trigger').forEach((t) => t.classList.remove('active'));
+    if (charactersTrigger) charactersTrigger.classList.add('active');
+    updateStylePanelVisibility();
+    updatePlaceHint();
+  }
+
+  async function placeCharacter(pos, character = placingChar) {
+    if (!character) return;
+    const snapped = snapPointToGridCenter(pos.x, pos.y);
+    const res = await fetch(`/campaigns/${window.CAMPAIGN_ID}/api/maps/${mapId}/pins`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pin_type: 'character', character_id: character.id, x: snapped.x, y: snapped.y, scale: 1.0, rotation: 0, dm_only: window.IS_DM && newObjectsHidden }),
+    });
+    if (!res.ok) { flashPlaceHint("Couldn't place that character. Please try again."); return; }
+    const json = await res.json();
+    await loadPins();                                         // the server numbers duplicates and links the battle row
+    const pin = pins.find((p) => p.id === json.id);
+    if (pin) pushCommand(makeAddPinCommand(pin));
+  }
+
+  // The panel opens upward from the toolbar (downward when the toolbar is pinned to the top), so size the list to the
+  // room that is actually there; on a short window it scrolls instead of running off the screen.
+  const ROSTER_CHROME = 140;                                  // search box + footnote + padding around the list
+  function fitRosterMenu() {
+    const flyout = document.getElementById('characters-flyout');
+    const toolbarEl = document.getElementById('map-toolbar');
+    if (!flyout || !toolbarEl) return;
+    const r = toolbarEl.getBoundingClientRect();
+    const above = r.top, below = window.innerHeight - r.bottom;
+    const pinned = toolbarEl.classList.contains('is-pinned');          // pinned to the very top: it already opens downward
+    const down = pinned || below >= 220 || below >= above;              // opens downward by default; upward only if that is clearly roomier
+    flyout.classList.toggle('flip-down', down && !pinned);
+    const room = down ? below : above;
+    const listMax = Math.max(72, Math.min(280, room - ROSTER_CHROME - 24));
+    rosterList.style.maxHeight = `${listMax}px`;
+    flyout.classList.toggle('roster-compact', room - 24 < 260);   // very short windows drop the footnote too
+  }
+
+  if (rosterList) {
+    const rosterFlyout = document.getElementById('characters-flyout');
+    ['mouseenter', 'click', 'focusin'].forEach((ev) => rosterFlyout.addEventListener(ev, fitRosterMenu));
+    window.addEventListener('resize', fitRosterMenu);
+    rosterSearch.addEventListener('input', renderRoster);
+    // Wheel over the panel belongs to the list, never to the page/map behind it (scroll chaining at the list's ends
+    // used to push the page instead).
+    rosterFlyout.querySelector('.tool-flyout-menu').addEventListener('wheel', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const unit = e.deltaMode === 1 ? 16 : (e.deltaMode === 2 ? rosterList.clientHeight : 1);
+      rosterList.scrollTop += e.deltaY * unit;
+    }, { passive: false });
+    // Drag a character straight from the list onto the map (no need to pick first).
+    rosterList.addEventListener('dragstart', (e) => {
+      const item = e.target.closest('[data-roster-id]');
+      if (!item) return;
+      e.dataTransfer.setData('application/x-ledger-character', item.dataset.rosterId);
+      e.dataTransfer.setData('text/plain', item.textContent.trim());
+      e.dataTransfer.effectAllowed = 'copy';
+      // Keep the panel "open" (so the dragged row stays rendered) but see-through, so the map underneath is a clear target.
+      // (deferred: changing the dragged row's surroundings inside dragstart itself makes Chrome cancel the drag)
+      setTimeout(() => rosterFlyout.classList.add('open', 'roster-dragging'), 0);
+    });
+    rosterList.addEventListener('dragend', () => rosterFlyout.classList.remove('open', 'roster-dragging'));
+    const isRosterDrag = (e) => Array.from(e.dataTransfer ? e.dataTransfer.types : []).includes('application/x-ledger-character');
+    stageWrap.addEventListener('dragover', (e) => {
+      if (!isRosterDrag(e)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+    });
+    stageWrap.addEventListener('drop', (e) => {
+      if (!isRosterDrag(e)) return;
+      e.preventDefault();
+      rosterFlyout.classList.remove('open', 'roster-dragging');
+      const character = ROSTER.find((c) => c.id === Number(e.dataTransfer.getData('application/x-ledger-character')));
+      if (character) placeCharacter(eventPos(e), character);
+    });
+    rosterList.addEventListener('click', (e) => {
+      const item = e.target.closest('[data-roster-id]');
+      if (!item) return;
+      const character = ROSTER.find((c) => c.id === Number(item.dataset.rosterId));
+      if (character) startPlacingCharacter(character);
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || currentTool !== 'place-character') return;
+      const selectBtn = document.querySelector('.map-tool-btn[data-tool="select"]');
+      if (selectBtn) selectBtn.click();
+    });
+    renderRoster();
+  }
+
   async function placeProp(pos, iconKey) {
     const snapped = snapPointToGridCenter(pos.x, pos.y);
-    const res = await fetch(`/api/maps/${mapId}/pins`, {
+    const res = await fetch(`/campaigns/${window.CAMPAIGN_ID}/api/maps/${mapId}/pins`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pin_type: 'prop', icon_key: iconKey, x: snapped.x, y: snapped.y, scale: 1.0, rotation: 0 }),
+      body: JSON.stringify({ pin_type: 'prop', icon_key: iconKey, x: snapped.x, y: snapped.y, scale: 1.0, rotation: 0, dm_only: window.IS_DM && newObjectsHidden }),
     });
     const json = await res.json();
-    const pin = { id: json.id, pin_type: 'prop', icon_key: iconKey, x: snapped.x, y: snapped.y, scale: 1.0, rotation: 0, locked: false, custom_name: null };
+    const pin = { id: json.id, pin_type: 'prop', icon_key: iconKey, x: snapped.x, y: snapped.y, scale: 1.0, rotation: 0, locked: false, custom_name: null, dm_only: window.IS_DM && newObjectsHidden };
     pins.push(pin);
     renderPins();
     pushCommand(makeAddPinCommand(pin));
@@ -1838,6 +2439,7 @@
   // ---------------------------------------------------------------------
   const setupOverlay = document.getElementById('map-setup-overlay');
   const contentArea = document.getElementById('map-content-area');
+  const lockedBanner = document.getElementById('map-locked-banner');
   const setupVisibleCheckbox = document.getElementById('setup-grid-visible');
   const setupSizeSlider = document.getElementById('setup-grid-size');
   const setupSizeValue = document.getElementById('setup-grid-size-value');
@@ -1880,6 +2482,7 @@
   function openGridSettings(mandatory) {
     gridSettingsBefore = { gridSize, gridColor, gridVisible, gridOffsetX, gridOffsetY, snapToGrid };
     setupOverlay.hidden = false;
+    if (fog && fogToggle) fogToggle.checked = fog.hasFog();
     contentArea.classList.add('blurred');
     setupCloseBtn.hidden = !!mandatory;
     setupTitle.textContent = mandatory ? 'Set up your grid' : 'Grid & canvas settings';
@@ -1957,7 +2560,7 @@
   setupCloseBtn.addEventListener('click', () => closeGridSettings(true));
 
   setupConfirmBtn.addEventListener('click', async () => {
-    await fetch(`/api/maps/${mapId}/settings`, {
+    await fetch(`/campaigns/${window.CAMPAIGN_ID}/api/maps/${mapId}/settings`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         grid_size: gridSize, grid_color: gridColor, grid_visible: gridVisible, grid_setup_done: true,
@@ -1989,7 +2592,16 @@
     stageInner.style.transform = `translate(${panX}px, ${panY}px) scale(${zoomLevel})`;
     stageInner.style.setProperty('--ledger-zoom-inv', String(1 / zoomLevel));
     if (zoomLevelLabel) zoomLevelLabel.textContent = `${Math.round(zoomLevel * 100)}%`;
+    applyBubbleScale();
+    if (selectedPinId != null) positionPinBubble(selectedPinId);
+    if (selectedShapeId != null) positionShapeBubble();
   }
+
+  window.addEventListener('resize', () => {
+    applyBubbleScale();
+    if (selectedPinId != null) positionPinBubble(selectedPinId);
+    if (selectedShapeId != null) positionShapeBubble();
+  });
 
   stageWrap.addEventListener('wheel', (e) => {
     if (!(e.ctrlKey || e.metaKey)) return; // plain scroll is left alone; Ctrl/Cmd+wheel (or trackpad pinch) zooms
@@ -2047,6 +2659,112 @@
     panDrag = null;
     stageWrap.classList.remove('panning-active');
   });
+
+  // ---------------------------------------------------------------------
+  // Touch.  The whole editor speaks mouse events, so one finger is turned into them: a tap already produces
+  // mouse events by itself, and once a finger has really moved (more than a few pixels) it acts as a mouse
+  // drag from where it first touched (draw, move a token).  Two fingers pinch-zoom and pan.
+  // ---------------------------------------------------------------------
+  const TOUCH_SLOP = 8;
+  let touchMode = null;                  // null | 'maybe' | 'mouse' | 'pinch' | 'scroll'
+  // A finger on empty map with the select tool grabs nothing, so it scrolls the page instead (the map can fill the screen).
+  function fingerGrabsSomething(x, y, target) {
+    if (readOnly()) return false;
+    if (target && target.closest && target.closest('.map-pin')) return true;
+    const pos = getNaturalPos(x, y);
+    for (let i = drawings.length - 1; i >= 0; i--) {
+      const d = drawings[i];
+      if (selectedShapeIds.has(d.id) && (hitTestResizeHandle(d, pos) !== null || hitTestRotateHandle(d, pos))) return true;
+      if (!d.locked && hitTestShape(d, pos)) return true;
+    }
+    return false;
+  }
+  let touchStart = null, pinch = null;
+
+  function fireMouse(type, x, y, target) {
+    const ev = new MouseEvent(type, { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y, button: 0, buttons: type === 'mouseup' ? 0 : 1 });
+    (target || document.body).dispatchEvent(ev);
+  }
+  function touchTarget(x, y, fallback) { return document.elementFromPoint(x, y) || fallback; }
+  function endMouseDrag(x, y) {
+    fireMouse('mouseup', x, y, touchTarget(x, y, touchStart && touchStart.target));
+  }
+  function pinchMetrics(ts) {
+    const a = ts[0], b = ts[1];
+    return { dist: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1, x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 };
+  }
+
+  stageWrap.addEventListener('touchstart', (e) => {
+    if (e.touches.length >= 2) {
+      if (touchMode === 'mouse' && touchStart) endMouseDrag(touchStart.lastX, touchStart.lastY);   // a second finger ends the drag
+      touchMode = 'pinch';
+      pinch = pinchMetrics(e.touches);
+      dismissNavHintForGood();
+      return;
+    }
+    const t = e.touches[0];
+    touchMode = (currentTool === 'select' && !fingerGrabsSomething(t.clientX, t.clientY, e.target)) ? 'scroll-maybe' : 'maybe';
+    touchStart = { x: t.clientX, y: t.clientY, lastX: t.clientX, lastY: t.clientY, target: e.target };
+  }, { passive: true });
+
+  window.addEventListener('touchmove', (e) => {
+    if (!touchMode) return;
+    if (touchMode === 'pinch' && e.touches.length >= 2) {
+      e.preventDefault();
+      const m = pinchMetrics(e.touches);
+      // Fitted to the screen there is nothing to pan, so two fingers moving together scroll the page.
+      if (zoomLevel <= 1.01 && Math.abs(m.dist / pinch.dist - 1) < 0.04) {
+        window.scrollBy(0, pinch.y - m.y);
+        pinch.y = m.y; pinch.x = m.x;
+        return;
+      }
+      const rect = stageWrap.getBoundingClientRect();
+      const newZoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, zoomLevel * (m.dist / pinch.dist)));
+      const factor = newZoom / zoomLevel;
+      const vx = pinch.x - rect.left, vy = pinch.y - rect.top;
+      panX = vx - (vx - panX) * factor + (m.x - pinch.x);        // zoom about the fingers, and follow them
+      panY = vy - (vy - panY) * factor + (m.y - pinch.y);
+      zoomLevel = newZoom;
+      pinch = m;
+      applyZoomTransform();
+      return;
+    }
+    if (e.touches.length !== 1 || !touchStart) return;
+    const t = e.touches[0];
+    if (touchMode === 'scroll-maybe' || touchMode === 'scroll') {
+      touchMode = 'scroll';
+      e.preventDefault();
+      window.scrollBy(touchStart.lastX - t.clientX, touchStart.lastY - t.clientY);
+      touchStart.lastX = t.clientX; touchStart.lastY = t.clientY;
+      return;
+    }
+    if (touchMode === 'maybe') {
+      if (Math.hypot(t.clientX - touchStart.x, t.clientY - touchStart.y) < TOUCH_SLOP) return;
+      touchMode = 'mouse';
+      fireMouse('mousedown', touchStart.x, touchStart.y, touchStart.target);
+    }
+    if (touchMode === 'mouse') {
+      e.preventDefault();
+      touchStart.lastX = t.clientX; touchStart.lastY = t.clientY;
+      fireMouse('mousemove', t.clientX, t.clientY, touchTarget(t.clientX, t.clientY, touchStart.target));
+    }
+  }, { passive: false });
+
+  function touchFinished(e) {
+    if (!touchMode) return;
+    if (touchMode === 'scroll') e.preventDefault();
+    if (touchMode === 'mouse' && touchStart) { e.preventDefault(); endMouseDrag(touchStart.lastX, touchStart.lastY); }
+    if (e.touches.length === 0) { touchMode = null; touchStart = null; pinch = null; }
+    else if (touchMode === 'pinch' && e.touches.length === 1) { touchMode = null; touchStart = null; pinch = null; }   // lifted one of two fingers: stop, do not draw
+  }
+  window.addEventListener('touchend', touchFinished, { passive: false });
+  window.addEventListener('touchcancel', touchFinished, { passive: false });
+
+  // On a touch screen the keyboard hints make no sense: say what works instead.
+  if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) {
+    if (navHintEl) navHintEl.innerHTML = '<strong>Drag empty map</strong> to scroll &middot; <strong>pinch</strong> to zoom &middot; <strong>two fingers</strong> to pan';
+    if (holdSpaceHintEl) holdSpaceHintEl.hidden = true;
+  }
 
   // ---------------------------------------------------------------------
   // Sticky toolbar: detaches with a shadow once it hits the top of the

@@ -1,18 +1,17 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
-{% set active_page = 'groups' %}
-{% block title %}{{ 'Edit' if group else 'New' }} Group — Campaign Ledger{% endblock %}
+{% set active_page = 'factions' %}
+{% block title %}{{ 'Edit' if group else 'New' }} Faction — Campaign Ledger{% endblock %}
 
 {% block content %}
 <div class="page-header">
   <div>
-    <p class="page-eyebrow">{{ 'Amend Faction' if group else 'New Faction' }}</p>
-    <h1 class="page-title">{{ group.name if group else 'New Group' }}</h1>
+    <h1 class="page-title">{{ group.name if group else 'New Faction' }}</h1>
   </div>
-  <a href="{{ url_for('groups_list') }}" class="btn btn-ghost">{{ icon('arrow-left') }} Back to list</a>
+  <a href="{{ url_for('faction_detail', group_id=group.id) if group else url_for('factions_list') }}" class="btn btn-ghost">{{ icon('arrow-left') }} {{ 'Back to details' if group else 'Back to list' }}</a>
 </div>
 
-<form class="form-panel" method="POST" enctype="multipart/form-data">
+<form class="form-panel" method="POST" enctype="multipart/form-data">{{ csrf_field() }}
 
   <div class="form-section">
     <p class="form-section-title">Identity</p>
@@ -25,21 +24,22 @@
       <label>Avatar</label>
       <div class="avatar-preview-row">
         <div class="avatar-frame-wrap">
-          <div class="avatar-frame">
+          <div class="avatar-frame avatar-frame--banner">
             {% if group and group.avatar_path %}
               <img id="group-avatar-preview" src="{{ url_for('uploaded_file', filename=group.avatar_path) }}" alt="avatar preview">
             {% else %}
               <img id="group-avatar-preview" style="display:none;" alt="avatar preview">
-              {{ icon('shield', 'avatar-placeholder-icon') }}
+              {{ icon('faction', 'avatar-placeholder-icon') }}
             {% endif %}
           </div>
           <button type="button" class="avatar-remove-btn" id="group-avatar-remove-btn" title="Remove avatar" {{ '' if group and group.avatar_path else 'hidden' }}>{{ icon('x') }}</button>
+          <div class="upload-progress upload-progress-circle" hidden></div>
         </div>
         <div class="file-drop" style="flex:1;">
           {{ icon('upload') }}
           <div>Click or drop an image</div>
           <span class="file-name"></span>
-          <input type="file" name="avatar" accept="image/*" data-avatar-input="#group-avatar-preview" data-remove-btn="#group-avatar-remove-btn" data-remove-input="#group-remove-avatar-input">
+          <input type="file" name="avatar" accept="image/*" data-avatar-input="#group-avatar-preview" data-remove-btn="#group-avatar-remove-btn" data-remove-input="#group-remove-avatar-input" data-crop-shape="banner">
         </div>
       </div>
       <input type="hidden" name="remove_avatar" id="group-remove-avatar-input" value="">
@@ -49,12 +49,14 @@
   <div class="form-section">
     <p class="form-section-title">Color</p>
     <div class="field">
-      <label>Used to mark this group's side in battle</label>
+      <label>Used to mark this faction's side in battle</label>
       <div class="color-swatch-row" data-color-group="#color_input">
         {% for c in ['#c9a24b', '#b3453f', '#5f9174', '#4d7ea8', '#8e6bb0', '#c76f3f', '#607080', '#a3a3a3'] %}
         <button type="button" class="color-swatch" data-color="{{ c }}" style="background:{{ c }};"></button>
         {% endfor %}
-        <input type="color" class="color-swatch-custom" value="{{ group.color if group else '#c9a24b' }}">
+        <span class="color-swatch-custom-wrap" title="Custom color">
+          <input type="color" class="color-swatch-custom" value="{{ group.color if group else '#c9a24b' }}">
+        </span>
       </div>
       <input type="hidden" id="color_input" name="color" value="{{ group.color if group else '#c9a24b' }}">
     </div>
@@ -67,9 +69,27 @@
     </div>
   </div>
 
+  <div class="form-section" id="member-picker" data-group-id="{{ group.id if group else '' }}">
+    <p class="form-section-title">Add characters</p>
+    <div class="field">
+      <div class="search-bar">
+        {{ icon('search') }}
+        <input type="text" id="member-search" placeholder="Search characters to add to this faction…" autocomplete="off">
+      </div>
+      <div class="member-results" id="member-results" hidden></div>
+      <div class="member-chips" id="member-chips"></div>
+      <p class="hint-text" id="member-hint" hidden>Added when you save. A character can only be in one faction, so anyone picked here leaves their current one.</p>
+      <script type="application/json" id="member-candidates">{{ candidates | tojson }}</script>
+    </div>
+  </div>
+
   <div class="form-actions">
-    <a href="{{ url_for('groups_list') }}" class="btn btn-ghost">Cancel</a>
-    <button type="submit" class="btn btn-primary">{{ icon('check') }} {{ 'Save Changes' if group else 'Add Group' }}</button>
+    <a href="{{ url_for('faction_detail', group_id=group.id) if group else url_for('factions_list') }}" class="btn btn-ghost">Cancel</a>
+    <button type="submit" class="btn btn-primary">{{ icon('check') }} {{ 'Save Changes' if group else 'Add Faction' }}</button>
   </div>
 </form>
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="{{ url_for('static', filename='js/faction-members.js') }}"></script>
 {% endblock %}
