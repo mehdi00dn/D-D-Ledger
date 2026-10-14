@@ -20,6 +20,7 @@ import psycopg.errors as pgerr
 from markupsafe import Markup
 import security
 import realtime
+import observability
 from concurrent.futures import ThreadPoolExecutor
 from flask import Response
 import images
@@ -32,6 +33,7 @@ from database import get_db, init_db, init_app as init_database_app, UniqueViola
 
 
 app = Flask(__name__)
+observability.init_app(app)
 
 
 # ---------------- SECURITY CONFIGURATION ----------------
@@ -1152,6 +1154,8 @@ def notes_parse_blocks(raw):
 def can_see_hidden_notes(character):
     """The DM and the character's own creator see every note; other members
     never receive a note flagged hidden. Single source of truth for the rule."""
+    if getattr(g, 'previewing', False):      # "View as player" shows exactly what a Player gets, even to the DM who made the NPC
+        return False
     return bool(g.is_dm or character['created_by'] == session.get('user_id'))
 
 
@@ -1375,7 +1379,7 @@ def local_download(token):
     return resp
 
 
-def _csp():
+def _csp(nonce=None):
     connect = ["'self'"] + realtime.csp_origins()
     supa = os.environ.get('SUPABASE_URL', '')
     if supa and os.environ.get('STORAGE_BACKEND', 'supabase') == 'supabase':
@@ -1386,9 +1390,9 @@ def _csp():
         "default-src 'self'",
         "img-src 'self' data: blob:",
         "media-src 'self' data: blob:",
-        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-        "font-src 'self' data: https://fonts.gstatic.com",
-        "script-src 'self' 'unsafe-inline'",
+        "style-src 'self' 'unsafe-inline'",
+        "font-src 'self' data:",
+        "script-src 'self'" + (" 'nonce-%s'" % nonce if nonce else ''),   # inline scripts run only with this page's one-time token
         "connect-src " + ' '.join(connect),
         "worker-src 'self' blob:",
         "object-src 'none'",
@@ -1441,6 +1445,13 @@ def realtime_ping(resp):
 
 
 @app.after_request
+def cache_fonts(resp):
+    if request.path.startswith('/static/fonts/') and resp.status_code == 200:
+        resp.headers['Cache-Control'] = 'public, max-age=2592000'        # the font files never change; a month is plenty
+    return resp
+
+
+@app.after_request
 def security_headers(resp):
     h = resp.headers
     h.setdefault('X-Content-Type-Options', 'nosniff')
@@ -1449,7 +1460,7 @@ def security_headers(resp):
     h.setdefault('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()')
     h.setdefault('Cross-Origin-Opener-Policy', 'same-origin')
     if resp.mimetype in ('text/html', 'application/json'):
-        h.setdefault('Content-Security-Policy', _csp())
+        h.setdefault('Content-Security-Policy', _csp(getattr(g, 'csp_nonce', None)))
         h.setdefault('Cache-Control', 'no-store')                  # logged-in pages never linger in caches / back button
     if _SECURE_COOKIES:
         h.setdefault('Strict-Transport-Security', 'max-age=31536000; includeSubDomains')
@@ -1614,6 +1625,16 @@ CHARACTER_CLASSES = [
 ]
 CLASS_KEYS = [k for k, _l, _d in CHARACTER_CLASSES]
 app.jinja_env.globals['character_classes'] = [{'key': k, 'label': l, 'desc': d} for k, l, d in CHARACTER_CLASSES]
+def csp_nonce():
+    """A fresh random token per request, put on every inline <script> and announced in the CSP header."""
+    if not getattr(g, 'csp_nonce', None):
+        g.csp_nonce = secrets.token_urlsafe(16)
+    return g.csp_nonce
+
+
+app.jinja_env.globals['csp_nonce'] = csp_nonce
+
+
 @app.context_processor
 def _realtime_settings():
     cid = getattr(g, 'campaign_id', None)
@@ -2699,12 +2720,18 @@ def _roll_row_out(r, names):
         label_ = r['character_label']
     except (KeyError, IndexError):         # a database that has not had migration 0019 yet
         label_ = ''
+    modifier, mode = r['modifier'], r['mode']
+    # An NPC's roll shows Players only the final number: no dice, modifier or advantage (a bare d20 would give away
+    # the creature's bonus).  The DM, and the DM viewing as a player, see the same thing the table does.
+    hide_detail = bool(names.get(('npc', r['character_id']))) and not g.is_dm
+    if hide_detail:
+        dice, modifier, mode = [], 0, 'normal'
     return {'id': r['id'], 'user_id': r['user_id'], 'who': names.get(r['user_id'], 'Someone'),
             'mine': r['user_id'] == session.get('user_id'),
             'character_id': r['character_id'],
             'character': label_ or names.get(('c', r['character_id'])),
-            'label': r['label'], 'dice': dice, 'modifier': r['modifier'], 'total': r['total'],
-            'mode': r['mode'], 'private': bool(r['private']), 'created_at': str(r['created_at'])}
+            'label': r['label'], 'dice': dice, 'modifier': modifier, 'total': r['total'],
+            'mode': mode, 'private': bool(r['private']), 'hidden_detail': hide_detail, 'created_at': str(r['created_at'])}
 
 
 def _dice_feed(db, after=None, limit=DICE_FEED_LIMIT):
@@ -2719,8 +2746,9 @@ def _dice_feed(db, after=None, limit=DICE_FEED_LIMIT):
     names = {r['id']: r['username'] for r in db.execute(
         'SELECT u.id, u.username FROM users u JOIN campaign_members cm ON cm.user_id = u.id WHERE cm.campaign_id = ?',
         (g.campaign_id,)).fetchall()}
-    for r in db.execute('SELECT id, name FROM characters WHERE campaign_id = ?', (g.campaign_id,)).fetchall():
+    for r in db.execute('SELECT id, name, is_npc FROM characters WHERE campaign_id = ?', (g.campaign_id,)).fetchall():
         names[('c', r['id'])] = r['name']
+        names[('npc', r['id'])] = bool(r['is_npc'])
     return [_roll_row_out(r, names) for r in rows]
 
 

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="csrf-token" content="{{ csrf_token() }}">
 <title>{% block title %}Campaign Ledger{% endblock %}</title>
-<script>
+<script nonce="{{ csp_nonce() }}">
   (function () {
     var saved = localStorage.getItem('ledger-theme');
     if (saved === 'light' || saved === 'dark') {
@@ -18,9 +18,6 @@
     }
   })();
 </script>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;0,9..144,700;1,9..144,500&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="icon" href="{{ url_for('static', filename='logo/favicon.ico') }}" sizes="any">
 <link rel="icon" type="image/png" sizes="16x16" href="{{ url_for('static', filename='logo/favicon-16x16.png') }}">
 <link rel="icon" type="image/png" sizes="32x32" href="{{ url_for('static', filename='logo/favicon-32x32.png') }}">
@@ -30,6 +27,7 @@
 {% block extra_head %}{% endblock %}
 </head>
 <body>
+<a class="skip-link" href="#main-content">Skip to content</a>
 {% from "_icons.html" import icon %}
 <div class="app-shell">
   <aside class="sidebar" id="sidebar">
@@ -127,7 +125,7 @@
     </div>
   </aside>
 
-  <main class="content">
+  <main class="content" id="main-content" tabindex="-1">
     {% if g.previewing %}
     <div class="preview-banner" role="status">
       {{ icon('eye') }}
@@ -183,12 +181,12 @@
 </div>
 
 <div class="lightbox-overlay" id="image-lightbox" hidden>
-  <button type="button" class="btn-icon lightbox-close" id="lightbox-close-btn">{{ icon('x') }}</button>
+  <button type="button" class="btn-icon lightbox-close" id="lightbox-close-btn" aria-label="Close image">{{ icon('x') }}</button>
   <button type="button" class="btn btn-danger lightbox-delete" id="lightbox-delete-btn" hidden>{{ icon('trash-2') }} Delete this image</button>
   <div class="lightbox-row">
     <button type="button" class="btn-icon lightbox-nav lightbox-prev" id="lightbox-prev-btn" title="Previous image">{{ icon('chevron-left') }}</button>
     <div class="lightbox-stage">
-      <img id="lightbox-img" src="" alt="Preview">
+      <img id="lightbox-img" src="" alt="Enlarged image">
     </div>
     <button type="button" class="btn-icon lightbox-nav lightbox-next" id="lightbox-next-btn" title="Next image">{{ icon('chevron-right') }}</button>
   </div>
@@ -211,7 +209,7 @@
   <div class="modal-panel crop-modal-panel">
     <div class="modal-header">
       <h3 id="crop-modal-title">Position Avatar</h3>
-      <button type="button" class="btn-icon" id="crop-cancel-btn">{{ icon('x') }}</button>
+      <button type="button" class="btn-icon" id="crop-cancel-btn" aria-label="Cancel crop">{{ icon('x') }}</button>
     </div>
     <div class="modal-body">
       <div class="crop-stage-wrap" id="crop-stage-wrap">
@@ -221,7 +219,7 @@
       <p class="hint-text" style="text-align:center; margin-top:10px;">Drag to reposition &middot; use the slider to zoom</p>
       <div class="crop-zoom-row">
         <label>{{ icon('images') }}</label>
-        <input type="range" id="crop-zoom-slider" min="0" max="100" value="0">
+        <input type="range" id="crop-zoom-slider" min="0" max="100" value="0" aria-label="Zoom">
       </div>
       <div class="form-actions">
         <button type="button" class="btn btn-ghost" id="crop-cancel-btn-2">Cancel</button>
@@ -231,12 +229,14 @@
   </div>
 </div>
 
-{% if g.campaign_id %}<script>window.CAMPAIGN_ID = {{ g.campaign_id | tojson }}; window.IS_DM = {{ g.is_dm | default(false) | tojson }}; window.USER_ID = {{ session.user_id | tojson }}; window.CLASS_LABELS = {{ class_labels | tojson }};</script>{% endif %}
-{% if g.campaign_id and realtime_settings %}<script>window.LEDGER_REALTIME = {{ realtime_settings | tojson }};</script>{% endif %}
+{% if g.campaign_id %}<script nonce="{{ csp_nonce() }}">window.CAMPAIGN_ID = {{ g.campaign_id | tojson }}; window.IS_DM = {{ g.is_dm | default(false) | tojson }}; window.USER_ID = {{ session.user_id | tojson }}; window.CLASS_LABELS = {{ class_labels | tojson }};</script>{% endif %}
+{% if g.campaign_id and realtime_settings %}<script nonce="{{ csp_nonce() }}">window.LEDGER_REALTIME = {{ realtime_settings | tojson }};</script>{% endif %}
 <script src="{{ url_for('static', filename='js/csrf.js') }}"></script>
 <script src="{{ url_for('static', filename='js/poller.js') }}"></script>
 <script src="{{ url_for('static', filename='js/realtime.js') }}"></script>
+<script src="{{ url_for('static', filename='js/form-actions.js') }}"></script>
 <script src="{{ url_for('static', filename='js/theme.js') }}"></script>
+<script src="{{ url_for('static', filename='js/a11y-labels.js') }}"></script>
 <script src="{{ url_for('static', filename='js/sidebar.js') }}"></script>
 <script src="{{ url_for('static', filename='js/transitions.js') }}"></script>
 <script src="{{ url_for('static', filename='js/app.js') }}"></script>
@@ -249,6 +249,8 @@
 <script src="{{ url_for('static', filename='js/phone-ui.js') }}"></script>
 {% if g.campaign_id %}<script src="{{ url_for('static', filename='js/dice-feed.js') }}"></script>
 <script src="{{ url_for('static', filename='js/character-rolls.js') }}"></script>
+<script src="{{ url_for('static', filename='js/dice-art.js') }}"></script>
+{% if active_page != 'dice' %}<script src="{{ url_for('static', filename='js/dice-widget.js') }}"></script>{% endif %}
 <script src="{{ url_for('static', filename='js/char-peek.js') }}"></script>{% endif %}
 {% block extra_scripts %}{% endblock %}
 </body>

@@ -55,7 +55,7 @@ def wait_text(page, needles, timeout=12.0):
 
 def _collect(page):
     bad, errs = [], []
-    page.on('response', lambda r: bad.append((r.status, r.url)) if r.status >= 400 and 'fonts.g' not in r.url else None)
+    page.on('response', lambda r: bad.append((r.status, r.url)) if r.status >= 400 else None)
     page.on('pageerror', lambda e: errs.append(str(e)))
     return bad, errs
 
@@ -113,7 +113,7 @@ def test_two_users_see_each_others_changes_without_reload(pw, shared_server):
     dm.s.post(f'{base}/campaigns/{cid}/api/battle/add', json={'character_id': hero})
     dm.s.post(f'{base}/campaigns/{cid}/api/battle/add', json={'character_id': ogre})
     wait_text(ppage, ['Hero', 'Ogre']); wait_text(dpage, ['Hero'])
-    body = ppage.inner_text('body')
+    body = ppage.inner_text('#battle-root')
     assert '59' not in body                     # the player never sees the ogre's HP
     assert not [b for b in dbad + pbad if b[0] >= 400], (dbad, pbad)
     dctx.close(); pctx.close()
@@ -173,6 +173,9 @@ def test_drawing_persists_after_reload(pw, shared_server):
     box = page.locator('#map-canvas').bounding_box()
     page.mouse.move(box['x'] + 150, box['y'] + 150); page.mouse.down(); page.mouse.move(box['x'] + 320, box['y'] + 280, steps=8); page.mouse.up()
     page.wait_for_timeout(800)
+    assert 'active' in page.locator('[data-tool=select]').get_attribute('class')                    # drawing is over: back on the Select tool ...
+    assert 'active' not in (page.locator('#shapes-flyout [data-flyout-trigger]').get_attribute('class') or '')
+    playwright.expect(page.locator('#shape-action-bubble')).to_be_visible()                          # ... with the new shape selected
     n1 = len(api.get(f'/campaigns/{cid}/api/maps/{mid}/drawings').json())
     page.reload(); page.wait_for_load_state('networkidle'); page.wait_for_timeout(600)
     n2 = len(api.get(f'/campaigns/{cid}/api/maps/{mid}/drawings').json())
@@ -575,7 +578,8 @@ def test_condition_chip_x_removes_it_on_hover(pw, shared_server):
     assert opacity() == 0                                                            # invisible until hover
     chip.hover(); dpage.wait_for_timeout(400)
     assert opacity() == 1
-    assert chip.bounding_box() == before and dpage.locator('.cond-row').bounding_box() == row_before   # hovering moves/resizes nothing
+    same = lambda p, q: all(abs(p[k] - q[k]) < 0.5 for k in ('x', 'y', 'width', 'height'))             # (sub-pixel jitter is not movement)
+    assert same(chip.bounding_box(), before) and same(dpage.locator('.cond-row').bounding_box(), row_before)   # hovering moves/resizes nothing
     dpage.screenshot(path='/tmp/cond-chip-hover.png', clip={**row_before, 'x': row_before['x'] - 10, 'y': row_before['y'] - 30, 'width': 420, 'height': 80})
     x.click()
     dpage.locator('.cond-chip.cond-prone').wait_for(state='detached')
@@ -936,14 +940,19 @@ def test_dice_page_rolls_on_the_server_and_keeps_a_shared_log(pw, shared_server)
     dpage.fill('#modifier', '4')
     dpage.click('#roll-btn')
     playwright.expect(dpage.locator('.roll-summary')).to_be_visible()
+    playwright.expect(dpage.locator('.die-tile.rolling')).to_have_count(0, timeout=5000); playwright.expect(dpage.locator('.die-tile .dw-pips')).to_have_count(2)
     playwright.expect(dpage.locator('#roll-log-list .roll-log-item').first).to_contain_text('Sneak attack')
     assert dpage.locator('.dice-toast').count() == 0                 # your own roll is on screen already: no toast on this page
     playwright.expect(ppage.locator('.dice-toast').first).to_contain_text('Sneak attack', timeout=15000)
     playwright.expect(ppage.locator('#roll-log-list .roll-log-item').first).to_contain_text('Sneak attack')
     assert dpage.locator('#roll-private').count() == 1 and ppage.locator('#roll-private').count() == 0
+    # the redesigned page: real SVG dice in the tray and in the result, a live formula, Roll only once something is queued
+    assert dpage.locator('.die-selector[data-die] svg').count() == 7 and dpage.locator('.die-tile svg').count() == 2
+    assert 'Sneak' not in dpage.locator('#dice-formula').inner_text() and '2d6' in dpage.locator('#dice-formula').inner_text() and '+ 4' in dpage.locator('#dice-formula').inner_text()
     # advantage is only offered for one lone d20
     assert dpage.locator('input[value="advantage"]').is_disabled()
-    dpage.click('#clear-tray-btn'); dpage.locator('.die-selector[data-die="20"]').click()
+    dpage.click('#clear-tray-btn'); assert dpage.locator('#roll-btn').is_disabled()
+    dpage.locator('.die-selector[data-die="20"]').click(); assert not dpage.locator('#roll-btn').is_disabled()
     assert not dpage.locator('input[value="advantage"]').is_disabled()
     assert not [b for b in dbad + pbad if b[0] >= 400], (dbad, pbad)
     dctx.close(); pctx.close()
@@ -1155,9 +1164,10 @@ def test_sideways_phone_bars_hide_on_scroll_and_the_dock_brings_them_back(pw, sh
     def nav_on_screen(): return page.locator('.sidebar-nav').bounding_box()['y'] < 390 - 5
     assert nav_on_screen() and page.locator('#mobile-dock').is_visible()
     assert page.locator('.sidebar-nav').bounding_box()['height'] <= 60 and page.locator('.sidebar').bounding_box()['height'] <= 50   # slim bars, not a third of the screen
-    page.evaluate('() => window.scrollTo(0, 500)'); page.wait_for_timeout(500)
+    page.evaluate('() => window.scrollTo(0, 500)'); page.wait_for_timeout(900)                          # (the bars ignore the scroll their own hiding causes for half a second)
     assert not nav_on_screen()                                                                          # scrolling down: out of the way
-    page.evaluate('() => window.scrollTo(0, 380)'); page.wait_for_timeout(500)
+    top = page.evaluate('() => window.scrollY')
+    page.evaluate(f'() => window.scrollTo(0, {max(top - 120, 30)})'); page.wait_for_timeout(700)
     assert nav_on_screen()                                                                              # scrolling up: back
     page.locator('.js-nav-toggle').tap(); page.wait_for_timeout(450); assert not nav_on_screen()        # by hand
     page.locator('.js-nav-toggle').tap(); page.wait_for_timeout(450); assert nav_on_screen()
@@ -1457,3 +1467,329 @@ def test_map_bubble_scales_with_the_screen_and_rides_with_the_bars(pw, shared_se
         assert not errs, errs
         ctx.close()
     assert k['landscape'] > k['portrait'], k                                          # bigger sideways than on the narrow phone
+
+
+def test_reference_item_tables_render_as_real_tables_and_ability_modifiers_sit_centred(pw, shared_server):
+    import copy, threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import test_reference as ref
+    lists = copy.deepcopy(ref.LISTS); details = copy.deepcopy(ref.DETAILS)
+    lists['/magic-items']['results'].append({'index': 'belt-of-giant-strength', 'name': 'Belt of Giant Strength'})
+    details['/magic-items/belt-of-giant-strength'] = {
+        'name': 'Belt of Giant Strength', 'rarity': {'name': 'Rarity Varies'}, 'equipment_category': {'name': 'Wondrous Items'},
+        'desc': ['Wondrous Item, Rarity Varies (Requires Attunement)', 'Your Strength changes to the belt\'s score.',
+                 '| Belt | Str. | Rarity |', '|---|---|---|', '| Belt of Giant Strength (hill) | 21 | Rare |', '| Belt of Giant Strength (storm) | 29 | Legendary |']}
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            path = self.path.split('?')[0].replace('/api/2024', '', 1)
+            body = lists.get(path) or details.get(path)
+            self.send_response(200 if body else 404); self.send_header('Content-Type', 'application/json'); self.end_headers()
+            self.wfile.write(json.dumps(body or {}).encode())
+        def log_message(self, *a): pass
+    api = HTTPServer(('127.0.0.1', 0), H); threading.Thread(target=api.serve_forever, daemon=True).start()
+    from conftest import Server
+    srv = Server({'SRD_API_BASE': f'http://127.0.0.1:{api.server_port}'})
+    try:
+        dm = Api(srv.url); cid = dm.campaign('Tables')
+        hero = dm.character(cid, 'Hero', str_score=27, dex_score=10)
+        ctx = _touch_context(pw, dm, srv.url, 390, 844); page = ctx.new_page(); bad, errs = _collect(page)
+        page.goto(srv.url + f'/campaigns/{cid}/reference'); page.wait_for_load_state('load')
+        page.locator('.ref-tab', has_text='Items').tap(); page.locator('[data-ref-query]').fill('belt')
+        page.locator('.ref-item', has_text='Belt of Giant Strength').tap()
+        playwright.expect(page.locator('.ref-table')).to_be_visible()
+        assert [t.lower() for t in page.locator('.ref-table th').all_inner_texts()] == ['belt', 'str.', 'rarity']
+        assert page.locator('.ref-table tbody tr').count() == 2 and page.locator('.ref-table tbody tr').nth(1).inner_text().split('\t')[1:] == ['29', 'Legendary']
+        assert '|' not in page.locator('.ref-detail').inner_text()                                   # no raw table text left over
+        page.goto(srv.url + f'/campaigns/{cid}/characters/{hero}'); page.wait_for_load_state('load')
+        for mod in page.locator('.cd-ab-mod').all():
+            box = mod.bounding_box()
+            assert box['height'] <= 36, box
+            top, bottom = mod.evaluate("e => { const r = document.createRange(); r.selectNodeContents(e); const t = r.getBoundingClientRect(), b = e.getBoundingClientRect(); return [t.top - b.top, b.bottom - t.bottom]; }")
+            assert abs(top - bottom) <= 3, (top, bottom)                                             # text centred in the pill
+        assert not [b for b in bad if b[0] >= 400], bad
+        ctx.close()
+    finally:
+        srv.stop(); api.shutdown()
+
+
+def test_the_three_typefaces_load_from_this_site(pw, shared_server):
+    base = shared_server.url; dm = Api(base); cid = dm.campaign('Type')
+    dm.character(cid, 'Hero')
+    ctx = dm.context(pw, base); page = ctx.new_page(); bad, errs = _collect(page)
+    hosts = set(); page.on('request', lambda r: hosts.add(r.url.split('/')[2]))
+    page.goto(base + f'/campaigns/{cid}/characters'); page.wait_for_load_state('load'); page.wait_for_timeout(800)
+    loaded = page.evaluate("async () => { await document.fonts.ready; return [...document.fonts].filter(f => f.status === 'loaded').map(f => f.family.replace(/\"/g, '')); }")
+    assert {'Inter', 'Fraunces', 'IBM Plex Mono'} <= set(loaded), loaded
+    assert hosts == {base.split('/')[2]}, hosts                                                         # nothing but our own server
+    assert not bad and not errs, (bad, errs)
+    ctx.close()
+
+
+def test_lightbox_turns_the_page_quickly_and_calms_down_for_reduced_motion(pw, shared_server):
+    base = shared_server.url; api = Api(base); cid = api.campaign('Flip')
+    files = [('sheets', (f's{i}.png', png_bytes(600, 300, (40 * i, 80, 120)), 'image/png')) for i in range(3)]
+    api.post(f'/campaigns/{cid}/characters/new', data={'name': 'Gallery', 'max_hp': '10'}, files=files)
+    char_id = next(c['id'] for c in api.get(f'/campaigns/{cid}/api/characters').json() if c['name'] == 'Gallery')
+    for reduced in ('no-preference', 'reduce'):
+        ctx = api.context(pw, base); page = ctx.new_page(); bad, errs = _collect(page)
+        page.emulate_media(reduced_motion=reduced)
+        page.goto(base + f'/campaigns/{cid}/characters/{char_id}'); page.wait_for_load_state('networkidle')
+        page.locator('.sheet-thumbs img[data-sheet-src]').nth(0).click(); page.click('#sheet-viewer-img')
+        page.wait_for_selector('#image-lightbox:not([hidden])'); page.wait_for_timeout(500)
+        assert page.evaluate("() => document.getElementById('lightbox-img').getAnimations().length") == 0     # opening is not a page turn
+        before = page.locator('#lightbox-img').get_attribute('src')
+        page.click('#lightbox-next-btn')
+        info = page.evaluate("() => { const a = document.getElementById('lightbox-img').getAnimations()[0]; return a && { ms: a.effect.getTiming().duration, rot: JSON.stringify(a.effect.getKeyframes()[0].transform || '') }; }")
+        assert info and info['ms'] <= 220, info                                                              # fast: never more than a fifth of a second
+        assert ('rotateY' in info['rot']) == (reduced == 'no-preference'), info                              # reduced motion: a plain fade, no swing
+        assert page.locator('#lightbox-img').get_attribute('src') != before                                  # the new picture is there at once
+        page.wait_for_timeout(350)
+        assert page.evaluate("() => document.getElementById('lightbox-img').getAnimations().length") == 0     # and the turn is over
+        page.click('#lightbox-next-btn'); page.click('#lightbox-prev-btn')                                   # fast presses never queue up
+        page.wait_for_timeout(350)
+        assert page.evaluate("() => document.getElementById('lightbox-img').getAnimations().length") == 0
+        assert not errs, errs
+        ctx.close()
+
+
+def test_phone_map_toolbar_is_a_bottom_dock_that_tucks_away_sideways(pw, shared_server):
+    base = shared_server.url; dm = Api(base); cid = dm.campaign('Dock')
+    mid = _map_with_pin(dm, cid, dm.character(cid, 'Hero'))
+    def open_map(w, h):
+        ctx = _touch_context(pw, dm, base, w, h); page = ctx.new_page(); bad, errs = _collect(page)
+        page.goto(base + f'/campaigns/{cid}/maps/{mid}'); page.wait_for_load_state('load'); page.wait_for_timeout(600)
+        if page.locator('#setup-confirm-btn').is_visible(): page.locator('#setup-confirm-btn').tap(); page.wait_for_timeout(400)
+        return ctx, page, errs
+    # portrait: a bar fixed above the tab bar; the tool tray rises out of it
+    ctx, page, errs = open_map(390, 844)
+    tb = page.locator('#map-toolbar')
+    box = tb.bounding_box(); nav = page.locator('.sidebar-nav').bounding_box()
+    assert box['y'] > 844 / 2 and box['y'] + box['height'] <= nav['y'] + 1, (box, nav)
+    page.mouse.wheel(0, 400); page.wait_for_timeout(300)
+    assert abs(tb.bounding_box()['y'] - box['y']) < 2                                                # fixed: does not scroll away
+    assert abs(box['x'] + box['width'] / 2 - 390 / 2) < 3, box                                        # closed: centred
+    redo = page.locator('#redo-btn').bounding_box(); zr = page.locator('#zoom-reset-btn').bounding_box()
+    assert zr['x'] - (redo['x'] + redo['width']) < 40, (redo, zr)                                      # no empty gap before Reset Zoom
+    page.locator('#map-toolbar-toggle').tap(); page.wait_for_timeout(500)
+    tray = page.locator('[data-tool="eraser"]').bounding_box()
+    assert tray['y'] < tb.bounding_box()['y'] + tb.bounding_box()['height'] and tb.bounding_box()['y'] + tb.bounding_box()['height'] <= nav['y'] + 1
+    xs = [page.locator(sel).bounding_box() for sel in ('[data-tool="select"]', '#shapes-flyout [data-flyout-trigger]', '#fog-flyout [data-flyout-trigger]')]
+    assert len({round(b['y']) for b in xs}) == 1 and abs(xs[0]['width'] - xs[1]['width']) < 1, xs        # one even row of tools
+    assert page.locator('#clear-drawings-btn').bounding_box()['y'] > xs[0]['y'] + xs[0]['height']        # map actions on their own row below
+    page.locator('#shapes-flyout [data-flyout-trigger]').tap(); page.wait_for_timeout(300)
+    menu = page.locator('#shapes-flyout .tool-flyout-menu').bounding_box()
+    assert menu and menu['y'] + menu['height'] <= page.locator('#shapes-flyout').bounding_box()['y'] + 4   # menus open upward
+    assert not errs, errs; ctx.close()
+    # sideways: one row above the bottom bar, tucks to a pill, rides with the bars
+    ctx, page, errs = open_map(844, 390)
+    tb = page.locator('#map-toolbar'); nav = page.locator('.sidebar-nav').bounding_box()
+    box = tb.bounding_box()
+    assert box['height'] < 60 and box['y'] + box['height'] <= nav['y'] + 1 and box['x'] >= 90, (box, nav)
+    fab = page.locator('.dice-fab').bounding_box()                                                   # right side: the Tools pill, then the dice button, on one baseline
+    assert abs((box['x'] + box['width']) - (844 - 72)) < 6 and box['x'] + box['width'] < fab['x'], (box, fab)
+    assert abs((box['y'] + box['height'] / 2) - (fab['y'] + fab['height'] / 2)) < 6, (box, fab)
+    assert page.locator('#map-toolbar-toggle-icon').is_hidden()                                        # no tool icon on the Tools button
+    dock = [page.locator('.mobile-dock .dock-btn').nth(i).bounding_box() for i in range(2)]          # left side: the two round buttons
+    assert dock[1]['x'] + dock[1]['width'] < box['x'] and fab['x'] > 844 - 80, (dock, fab)
+    page.locator('.js-nav-toggle').first.tap(); page.wait_for_timeout(500)                           # hiding the bars: dice, toolbar and buttons drop together
+    fab2, box2, dock2 = page.locator('.dice-fab').bounding_box(), tb.bounding_box(), page.locator('.mobile-dock .dock-btn').first.bounding_box()
+    drop = fab2['y'] - fab['y']
+    assert drop > 20 and abs((box2['y'] - box['y']) - drop) < 4 and abs((dock2['y'] - dock[0]['y']) - drop) < 8, (drop, box2, dock2)
+    page.locator('.js-nav-toggle').first.tap(); page.wait_for_timeout(500)
+    assert page.locator('[data-tool="eraser"]').is_visible()
+    page.locator('#map-toolbar-toggle').tap(); page.wait_for_timeout(400)
+    assert page.locator('[data-tool="eraser"]').is_hidden() and tb.bounding_box()['width'] < 120
+    page.reload(); page.wait_for_load_state('load'); page.wait_for_timeout(500)
+    assert page.locator('[data-tool="eraser"]').is_hidden()                                          # remembered
+    page.locator('#map-toolbar-toggle').tap(); page.wait_for_timeout(400)
+    assert page.locator('[data-tool="eraser"]').is_visible()
+    tabs = page.locator('.sidebar-nav .nav-tab:visible')
+    for i in range(tabs.count()):
+        t = tabs.nth(i).bounding_box(); inner = tabs.nth(i).evaluate("e => { const r = document.createRange(); r.selectNodeContents(e); const b = r.getBoundingClientRect(); return [b.left, b.right]; }")
+        assert abs((inner[0] + inner[1]) / 2 - (t['x'] + t['width'] / 2)) < 6, (t, inner)           # content centred in each tab
+    assert not errs, errs; ctx.close()
+
+
+def test_corner_dice_widget_rolls_shared_dice_from_any_page(pw, shared_server):
+    base = shared_server.url
+    dm, pl = Api(base), Api(base); cid = dm.campaign('Corner dice')
+    dm.add_member(cid, pl)
+    dctx, pctx = dm.context(pw, base), pl.context(pw, base)
+    dpage, ppage = dctx.new_page(), pctx.new_page()
+    dbad, derr = _collect(dpage); pbad, perr = _collect(ppage)
+    dpage.goto(base + f'/campaigns/{cid}/characters'); ppage.goto(base + f'/campaigns/{cid}/characters')
+    dpage.wait_for_load_state('networkidle'); ppage.wait_for_load_state('networkidle'); time.sleep(0.8)
+    fab = ppage.locator('.dice-fab'); panel = ppage.locator('#dice-widget-panel')
+    playwright.expect(fab).to_be_visible(); playwright.expect(panel).to_be_hidden()
+    box = fab.bounding_box(); vp = ppage.viewport_size
+    assert box['width'] <= 52 and box['x'] + box['width'] > vp['width'] - 40 and box['y'] + box['height'] > vp['height'] - 40, box   # small, bottom-right
+    fab.click(); playwright.expect(panel).to_be_visible(); assert fab.get_attribute('aria-expanded') == 'true'
+    ppage.wait_for_timeout(350); assert panel.bounding_box()['y'] + panel.bounding_box()['height'] <= box['y']                                                      # opens above the button
+    # tap a d20 with a +3 modifier: the total shows in the tray, the roller gets no toast, the other person does
+    ppage.locator('.dw-step-btn[aria-label="More modifier"]').click(); ppage.locator('.dw-step-btn[aria-label="More modifier"]').click(); ppage.locator('.dw-step-btn[aria-label="More modifier"]').click()
+    ppage.locator('.dw-die[data-sides="20"]').click()
+    playwright.expect(ppage.locator('.dw-detail')).to_contain_text('+3', timeout=5000); playwright.expect(panel).not_to_have_class(re.compile('is-busy'), timeout=5000)
+    total = int(ppage.locator('.dw-total').inner_text()); assert 4 <= total <= 23, total
+    assert ppage.locator('.dice-toast').count() == 0
+    playwright.expect(dpage.locator('.dice-toast').first).to_contain_text(str(total), timeout=15000)
+    # several dice of one kind, and advantage
+    ppage.locator('.dw-step-btn[aria-label="More dice"]').click()
+    ppage.locator('.dw-die[data-sides="6"]').click(); playwright.expect(ppage.locator('.dw-detail')).to_contain_text('2d6', timeout=5000); playwright.expect(panel).not_to_have_class(re.compile('is-busy'), timeout=5000)
+    ppage.locator('.dw-step-btn[aria-label="Fewer dice"]').click()
+    ppage.get_by_role('button', name='Advantage', exact=True).click(); ppage.locator('.dw-die[data-sides="20"]').click()
+    playwright.expect(ppage.locator('.dw-detail')).to_contain_text('advantage', timeout=5000)
+    # Escape closes it and gives focus back; the Dice page has no corner widget (it has the full tray)
+    ppage.keyboard.press('Escape'); playwright.expect(panel).to_be_hidden(); assert ppage.evaluate("document.activeElement.classList.contains('dice-fab')")
+    ppage.goto(base + f'/campaigns/{cid}/dice'); assert ppage.locator('.dice-fab').count() == 0
+    assert not [b for b in dbad + pbad if b[0] >= 400] and not derr and not perr, (dbad, pbad, derr, perr)
+    dctx.close(); pctx.close()
+
+
+def test_character_sheet_viewer_turns_the_page_between_sheets(pw, shared_server):
+    base = shared_server.url; dm = Api(base); cid = dm.campaign('Sheets')
+    files = [('sheets', (f's{i}.png', png_bytes(600, 300, (40 * i, 80, 120)), 'image/png')) for i in range(3)]
+    dm.post(f'/campaigns/{cid}/characters/new', data={'name': 'Gallery', 'max_hp': '10'}, files=files)
+    hero = next(c['id'] for c in dm.get(f'/campaigns/{cid}/api/characters').json() if c['name'] == 'Gallery')
+    ctx = dm.context(pw, base); page = ctx.new_page(); bad, errs = _collect(page)
+    page.goto(base + f'/campaigns/{cid}/characters/{hero}'); page.wait_for_load_state('load')
+    img = page.locator('#sheet-viewer-img')
+    page.evaluate("() => { window.__turns = []; const a = HTMLElement.prototype.animate; HTMLElement.prototype.animate = function (k, o) { if (this.id === 'sheet-viewer-img') window.__turns.push([k[0].transform || '', o.duration]); return a.call(this, k, o); }; }")
+    page.locator('[data-sheet-next]').click()
+    turns = page.evaluate('window.__turns'); assert len(turns) == 1 and 'rotateY(-24deg)' in turns[0][0] and turns[0][1] == 220, turns
+    page.locator('[data-sheet-prev]').click()
+    turns = page.evaluate('window.__turns'); assert len(turns) == 2 and 'rotateY(24deg)' in turns[1][0], turns
+    assert not errs, errs; ctx.close()
+
+
+def test_full_screen_choice_is_remembered_between_pages(pw, shared_server):
+    base = shared_server.url; dm = Api(base); cid = dm.campaign('Fullscreen')
+    ctx = dm.context(pw, base); page = ctx.new_page(); bad, errs = _collect(page)
+    page.goto(base + f'/campaigns/{cid}/characters'); page.wait_for_load_state('load')
+    btn = page.locator('.js-fullscreen:visible').first
+    if btn.count() == 0:
+        page.evaluate("document.querySelector('.js-fullscreen').hidden = false; document.querySelector('.js-fullscreen').style.display = 'inline-flex'")
+        btn = page.locator('.js-fullscreen').first
+    btn.click(); page.wait_for_timeout(400)
+    assert page.evaluate("sessionStorage.getItem('ledger-fullscreen')") == '1'
+    # a new page does not start in full screen (the browser does not allow that): a note appears and the first tap goes back in
+    page.goto(base + f'/campaigns/{cid}/battle'); page.wait_for_load_state('load')
+    playwright.expect(page.locator('.fs-resume')).to_be_visible()
+    page.mouse.click(300, 300); page.wait_for_timeout(500)
+    assert page.evaluate("!!document.fullscreenElement"); assert page.locator('.fs-resume').count() == 0
+    # leaving full screen yourself (Escape / the button) forgets it
+    page.evaluate("document.exitFullscreen()"); page.wait_for_timeout(800)
+    assert page.evaluate("sessionStorage.getItem('ledger-fullscreen')") is None
+    page.goto(base + f'/campaigns/{cid}/maps'); page.wait_for_load_state('load')
+    assert page.locator('.fs-resume').count() == 0
+    assert not errs, errs; ctx.close()
+
+
+_UNNAMED_JS = """() => {
+  const txt = e => (e.textContent || '').replace(/\\s+/g, ' ').trim();
+  const bad = [];
+  document.querySelectorAll('button, a[href], input:not([type=hidden]), select, textarea, img').forEach(e => {
+    const tag = e.tagName.toLowerCase();
+    let name = e.getAttribute('aria-label') || '';
+    if (!name && e.getAttribute('aria-labelledby')) name = 'labelledby';
+    if (tag === 'img') { if (!e.hasAttribute('alt')) bad.push(e.outerHTML.slice(0, 100)); return; }
+    if (!name && ['input', 'select', 'textarea'].includes(tag)) name = (e.labels && e.labels[0] ? txt(e.labels[0]) : '') || e.getAttribute('placeholder') || e.getAttribute('title') || '';
+    if (!name) name = txt(e) || (e.querySelector('img[alt]:not([alt=""])') ? 'img' : '');
+    if (!name) bad.push(e.outerHTML.slice(0, 100));
+  });
+  return bad;
+}"""
+
+
+def test_every_button_input_and_image_has_a_name_a_screen_reader_can_read(pw, shared_server):
+    base = shared_server.url; dm = Api(base); cid = dm.campaign('Names')
+    hero = dm.character(cid, 'Hero'); dm.post(f'/campaigns/{cid}/api/battle/add', json={'character_id': hero})
+    mid = _map_with_pin(dm, cid, hero)
+    ctx = dm.context(pw, base); page = ctx.new_page(); bad, errs = _collect(page)
+    problems = {}
+    for path in ('/characters', f'/characters/{hero}', f'/characters/{hero}/edit', '/battle', '/maps', f'/maps/{mid}', '/dice', '/reference', '/factions', '/factions/new', '/characters/new'):
+        page.goto(base + f'/campaigns/{cid}' + path); page.wait_for_load_state('load'); page.wait_for_timeout(400)
+        found = page.evaluate(_UNNAMED_JS)
+        if found: problems[path] = found
+    assert not problems, problems
+    # icon-only buttons the scripts build later are covered too, and a changing title keeps its name in step
+    page.goto(base + f'/campaigns/{cid}/characters'); page.wait_for_load_state('load')
+    page.evaluate("() => { const b = document.createElement('button'); b.id = 'late'; b.title = 'Late one'; b.innerHTML = '<svg></svg>'; document.body.appendChild(b); }")
+    page.wait_for_timeout(200); assert page.locator('#late').get_attribute('aria-label') == 'Late one'
+    page.evaluate("document.getElementById('late').title = 'Renamed'"); page.wait_for_timeout(200)
+    assert page.locator('#late').get_attribute('aria-label') == 'Renamed'
+    assert not errs, errs; ctx.close()
+
+
+def test_forms_work_from_the_keyboard_alone(pw, shared_server):
+    base = shared_server.url; dm = Api(base); cid = dm.campaign('Keys')
+    ctx = dm.context(pw, base); page = ctx.new_page(); bad, errs = _collect(page)
+    page.goto(base + f'/campaigns/{cid}/characters/new'); page.wait_for_load_state('load')
+    # the first Tab stop is a skip link that jumps past the sidebar to the page content
+    page.keyboard.press('Tab')
+    assert page.evaluate("document.activeElement.className") == 'skip-link'
+    assert page.evaluate("document.activeElement.getBoundingClientRect().top") >= 0
+    page.keyboard.press('Enter')
+    assert page.evaluate("document.activeElement.id") == 'main-content'
+    # a field reached by keyboard shows a ring, not just a border colour
+    page.keyboard.press('Tab')
+    ring = page.evaluate("(() => { const e = document.activeElement; return [e.tagName, getComputedStyle(e).boxShadow, getComputedStyle(e).outlineStyle]; })()")
+    assert ring[1] != 'none' or ring[2] != 'none', ring
+    # typing a name and pressing Enter saves the character without touching the mouse
+    page.fill('input[name=name]', 'Keyboard Hero'); page.press('input[name=name]', 'Enter')
+    page.wait_for_url(lambda u: '/characters/new' not in u)
+    assert 'Keyboard Hero' in page.content()
+    ctx.close()
+    # sign-in / sign-up fields tell password managers what they are, and errors are announced
+    anon = pw.new_context().new_page()
+    anon.goto(base + '/login'); anon.wait_for_load_state('load')
+    assert anon.get_attribute('#username', 'autocomplete') == 'username'
+    assert anon.get_attribute('#password', 'autocomplete') == 'current-password'
+    anon.fill('#username', 'nobody'); anon.fill('#password', 'wrongpass'); anon.press('#password', 'Enter')
+    anon.wait_for_selector('.auth-error[role=alert]')
+    assert anon.get_attribute('#username', 'aria-describedby') == 'auth-error'
+    anon.goto(base + '/register'); anon.wait_for_load_state('load')
+    assert anon.get_attribute('#password', 'autocomplete') == 'new-password'
+    assert anon.get_attribute('#confirm', 'autocomplete') == 'new-password'
+    assert not errs, errs
+
+
+def test_dice_card_does_not_grow_when_a_die_is_picked(pw, shared_server):
+    base = shared_server.url; dm = Api(base); cid = dm.campaign('Steady')
+    for size in ({'width': 1280, 'height': 800}, {'width': 390, 'height': 800}):
+        ctx = dm.context(pw, base); page = ctx.new_page(); page.set_viewport_size(size)
+        page.goto(base + f'/campaigns/{cid}/dice'); page.wait_for_load_state('load'); page.wait_for_timeout(300)
+        probe = "() => ['.dice-card', '#dice-tray', '#dice-formula', '#roll-btn'].map(s => Math.round(document.querySelector(s).getBoundingClientRect().top * 10) / 10)"
+        before = page.evaluate(probe)
+        assert page.evaluate("getComputedStyle(document.getElementById('clear-tray-btn')).visibility") == 'hidden'
+        page.click('.die-selector[data-die="20"] .die-btn'); page.wait_for_timeout(300)
+        assert page.evaluate("getComputedStyle(document.getElementById('clear-tray-btn')).visibility") == 'visible'
+        assert page.evaluate(probe) == before, (size, before, page.evaluate(probe))
+        ctx.close()
+
+
+def test_battle_page_shows_turn_rank_and_gives_hit_and_heal_feedback(pw, shared_server):
+    base = shared_server.url; dm = Api(base); cid = dm.campaign('Arena')
+    ids = [dm.character(cid, n, max_hp=40) for n in ('Aria', 'Borin', 'Cael')]
+    for i in ids: dm.post(f'/campaigns/{cid}/api/battle/add', json={'character_id': i})
+    ctx = dm.context(pw, base); page = ctx.new_page(); bad, errs = _collect(page)
+    page.goto(base + f'/campaigns/{cid}/battle'); page.wait_for_selector('.battle-row')
+    # initiative order is numbered 1..n for the DM, and "now" names whoever has the turn once combat starts
+    assert page.locator('.battle-rank').all_inner_texts() == ['1', '2', '3']
+    assert page.locator('#turn-now').is_hidden()
+    page.click('#next-turn-btn'); page.wait_for_selector('.battle-row.is-active')
+    first = page.locator('.battle-row.is-active .battle-name').inner_text().upper().replace('TURN', '').strip().title()
+    assert first in page.locator('#turn-now').inner_text()
+    page.click('#next-turn-btn'); page.wait_for_function("(f) => document.querySelector('.battle-row.is-active') && document.querySelector('#turn-now').textContent.trim() !== f", arg=first)
+    # damage floats a number up, drops the bar by scale (not width) and the readout follows
+    row = page.locator('.battle-row').nth(1)
+    row.locator('.hp-amount-input').fill('15'); row.locator('.damage-btn').click()
+    page.wait_for_selector('.hp-delta-hit')
+    assert '15' in page.locator('.hp-delta-hit').first.inner_text()
+    page.wait_for_function("() => document.querySelectorAll('.hp-delta').length === 0")
+    assert page.locator('.battle-row').nth(1).locator('.hp-readout').inner_text().startswith('25 / 40')
+    assert float(page.locator('.battle-row').nth(1).locator('.hp-bar-fill').evaluate("e => e.style.getPropertyValue('--p')")) == 0.63
+    page.locator('.battle-row').nth(1).locator('.heal-btn').click(); page.wait_for_selector('.hp-delta-heal')
+    # sorting by faction drops the numbers
+    page.click('#sort-toggle [data-sort="group"]'); page.wait_for_timeout(300)
+    assert page.locator('.battle-rank').count() == 0
+    assert not errs, errs; ctx.close()
