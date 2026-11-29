@@ -176,10 +176,40 @@ def test_the_campaign_preview_is_a_working_dashboard(visitor):
     assert all('alt=' in i for i in re.findall(r'<img\b[^>]*>', frame)) and ' style="' not in frame
 
 
+def test_the_character_section_is_a_sheet_and_a_library(visitor):
+    """DL-187: section 02 is two parts. IMG-03 is a character sheet (tabs, ability tiles and attacks that roll into a tray); IMG-04 is the library
+    (a radio group of cards that opens the sheet, a filter, and a toggle that adds to the campaign). Each part works on its own markup, with no script."""
+    html = visitor.get('/').get_data(as_text=True)
+    sec = html[html.index('aria-labelledby="character-title"'):html.index('<!-- 06 ')]
+    for slot in ('IMG-03', 'IMG-04'):
+        assert f'data-slot="{slot}"' in sec
+    assert 'shot--empty' not in sec and 'data-lp="sheet"' in sec and 'data-lp="shelf"' in sec
+    names = ('Kael Thorne', 'Sera Veyl', 'Thalric Stonefist', 'Nyx', 'Goblin Minion', 'Goblin Warrior')
+    sheets = re.findall(r'<article class="o-paper lp-sheet([^"]*)" id="(lp-sheet-[a-z]+)"[^>]*aria-label="([^"]+)"', sec)
+    assert [n for _c, _i, n in sheets] == list(names)                                               # six sheets, the tutorial's people
+    assert sum('is-off' not in c for c, _i, _n in sheets) == 1                                      # one is shown at first
+    kael = sec[sec.index('id="lp-sheet-kael"'):sec.index('id="lp-sheet-sera"')]
+    assert 'Fighter' in kael and '<b>12</b>' in kael and '<b>19</b>' in kael and '<b>30</b>' in kael   # HP, AC and speed
+    assert re.findall(r'<b>(\d+)</b><span class="lp-abil-mod">([+\u2212-]?\d+)</span>', kael) == [('16', '+3'), ('12', '+1'), ('14', '+2'), ('10', '+0'), ('10', '+0'), ('10', '+0')]
+    assert kael.count('role="tab"') == 3 and kael.count('role="tabpanel"') == 3 and 'aria-selected="true"' in kael
+    assert kael.count('data-roll="check"') == 6 and kael.count('data-roll="hit"') == 1 and kael.count('data-roll="damage"') == 1
+    assert 'data-roll-tray' in kael and 'aria-live="polite"' in kael                                 # a roll lands in a live region
+    goblin = sec[sec.index('id="lp-sheet-gminion"'):sec.index('id="lp-sheet-gwarrior"')]
+    assert 'Hidden from players' in goblin and 'NPC' in goblin and 'Hidden from players' not in kael  # an NPC's notes are the DM's, hidden
+    radios = re.findall(r'<button type="button" class="lp-card-pick" role="radio"[^>]*>', sec)
+    assert len(radios) == 6 and sum('aria-checked="true"' in r for r in radios) == 1 and sum('tabindex="0"' in r for r in radios) == 1
+    ids = {i for _c, i, _n in sheets}
+    assert all(re.search(r'aria-controls="(lp-sheet-[a-z]+)"', r).group(1) in ids for r in radios)
+    assert sec.count('role="radiogroup"') == 2 and sec.count('data-filter="') == 3                   # the cards and the Player/NPC filter
+    adds = re.findall(r'<button type="button" class="lp-add" aria-pressed="(true|false)"', sec)
+    assert adds == ['true'] * 4 + ['false'] * 2 and '4 of 6 are in The Ashen Road' in sec            # the four players are in the campaign, the goblins are not
+    assert all('alt=' in i for i in re.findall(r'<img\b[^>]*>', sec)) and ' style="' not in sec
+
+
 def test_every_preview_image_is_served(visitor):
     html = visitor.get('/').get_data(as_text=True)
     srcs = re.findall(r'src="(/static/assets/landing/[^"]+)"', html)
-    assert len(srcs) >= 8 and any('-card.webp' in x for x in srcs)                       # the party's round portraits and their card portraits
+    assert len(srcs) >= 20 and any('-card.webp' in x for x in srcs) and any('-sheet.webp' in x for x in srcs)   # round portraits, card portraits, sheet portraits
     for src in srcs:
         r = visitor.get(src)
         assert r.status_code == 200 and r.headers['Content-Type'].startswith('image/'), src
