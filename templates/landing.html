@@ -58,6 +58,17 @@
    'atk': [{'n': 'Scimitar', 'type': 'Slashing', 'hit': 4, 'dmg': '1d6+2'}, {'n': 'Shortbow', 'type': 'Piercing', 'hit': 4, 'dmg': '1d6+2'}],
    'quote': '', 'note': 'Small fey, chaotic neutral. Challenge 1/4 (50 XP). Nimble Escape: Disengage or Hide as a bonus action.'},
 ] %}
+{#- DL-188: section 03. The encounter, mid-fight: the tutorial's party and the two goblins, with their real armor class and maximum hit points. Initiative and current hit points are the demo's.
+    The first state (round 2, Kael's turn, the Warrior hurt and prone) is carried by markup; the script only moves it on. -#}
+{% set fight = [
+  {'id': 'kael', 'name': 'Kael Thorne', 'side': 'Party', 'img': 'kael-thorne', 'init': 18, 'ac': 19, 'hp': 12, 'max': 12, 'conds': []},
+  {'id': 'gwarrior', 'name': 'Goblin Warrior', 'side': 'Goblins', 'img': 'goblin-warrior', 'init': 15, 'ac': 15, 'hp': 6, 'max': 10, 'conds': ['Prone']},
+  {'id': 'nyx', 'name': 'Nyx', 'side': 'Party', 'img': 'nyx', 'init': 14, 'ac': 14, 'hp': 10, 'max': 10, 'conds': []},
+  {'id': 'sera', 'name': 'Sera Veyl', 'side': 'Party', 'img': 'sera-veyl', 'init': 12, 'ac': 14, 'hp': 10, 'max': 10, 'conds': []},
+  {'id': 'thalric', 'name': 'Thalric Stonefist', 'side': 'Party', 'img': 'thalric-stonefist', 'init': 10, 'ac': 18, 'hp': 8, 'max': 11, 'conds': []},
+  {'id': 'gminion', 'name': 'Goblin Minion', 'side': 'Goblins', 'img': 'goblin-minion', 'init': 8, 'ac': 12, 'hp': 7, 'max': 7, 'conds': []},
+] %}
+{% set condition_names = ['Prone', 'Poisoned', 'Frightened', 'Stunned'] %}
 {% set abil_names = [('STR', 'Strength'), ('DEX', 'Dexterity'), ('CON', 'Constitution'), ('INT', 'Intelligence'), ('WIS', 'Wisdom'), ('CHA', 'Charisma')] %}
 {#- a class icon from the same sprite the app uses -#}
 {% macro class_icon(key) -%}
@@ -92,6 +103,7 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/public.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/landing.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/landing-previews.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/landing-battle.css') }}">
 <script nonce="{{ csp_nonce() }}">document.documentElement.classList.add('js');</script>
 </head>
 <body>
@@ -322,7 +334,51 @@
         <li>Keep encounter information available to the people who need it.</li>
       </ul>
     </div>
-    <figure class="shot shot--empty" data-slot="IMG-05" aria-hidden="true"></figure>{#- IMG-05: battle tracker: initiative order and health controls -#}
+    {#- IMG-05: the battle tracker: initiative order, hit point bars, damage and healing, conditions.  Pick who you are acting on, then Damage or Heal; Next turn moves the order and the round. -#}
+    <figure class="shot lp lp-battle-frame" data-slot="IMG-05" data-lp="battle" role="group" aria-label="Battle tracker preview. Pick a combatant, then deal damage, heal or add a condition. Next turn moves the initiative.">
+      <div class="o-paper lp-tracker">
+        <header class="lp-tr-head lp-rise lp-rise-1">
+          <div>
+            <p class="lp-tr-name">Goblin ambush</p>
+            <p class="lp-tr-sub">The Ashen Road · Round <b data-round>2</b></p>
+          </div>
+          <button type="button" class="lp-next" data-next>Next turn<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3 8h9.4M8.4 3.6L12.8 8l-4.4 4.4"/></svg></button>
+        </header>
+        <ol class="lp-order lp-rise lp-rise-2" role="radiogroup" aria-label="Combatants, in initiative order. The picked one is who damage, healing and conditions go to.">
+          {%- for f in fight %}
+          <li class="lp-who{% if loop.first %} is-turn{% endif %}" data-name="{{ f.name }}" data-ac="{{ f.ac }}" data-hp="{{ f.hp }}" data-max="{{ f.max }}"{% if loop.first %} aria-current="true"{% endif %}>
+            <button type="button" class="lp-who-pick" role="radio" aria-checked="{{ 'true' if f.id == 'gwarrior' else 'false' }}" tabindex="{{ 0 if f.id == 'gwarrior' else -1 }}">
+              <span class="lp-who-init"><small>Init</small>{{ f.init }}</span>
+              <span class="lp-who-art"><img src="{{ url_for('static', filename='assets/landing/' ~ f.img ~ '.webp') }}" alt="" width="144" height="144" loading="lazy" decoding="async"></span>
+              <span class="lp-who-main">
+                <span class="lp-who-name">{{ f.name }}</span>
+                <span class="lp-who-sub"><span class="lp-side lp-side--{{ f.side | lower }}">{{ f.side }}</span><span class="lp-who-ac">AC {{ f.ac }}</span><span class="lp-conds">{% for c in f.conds %}<span class="lp-cond">{{ c }}</span>{% endfor %}</span></span>
+              </span>
+              <span class="lp-hp"><span class="lp-hp-bar"><i></i></span><span class="lp-hp-num"><b>{{ f.hp }}</b>/{{ f.max }}</span></span>
+            </button>
+          </li>
+          {%- endfor %}
+        </ol>
+        <div class="lp-controls lp-rise lp-rise-3">
+          <p class="lp-target">Acting on <b data-target>Goblin Warrior</b></p>
+          <div class="lp-amount" role="group" aria-label="Amount">
+            <button type="button" class="lp-step-btn" data-step="-1" aria-label="One less">&minus;</button>
+            <input type="number" class="lp-amount-input" value="4" min="1" max="99" inputmode="numeric" aria-label="Amount of hit points" data-amount>
+            <button type="button" class="lp-step-btn" data-step="1" aria-label="One more">+</button>
+          </div>
+          <div class="lp-apply">
+            <button type="button" class="lp-btn lp-btn--dmg" data-apply="damage">Damage</button>
+            <button type="button" class="lp-btn lp-btn--heal" data-apply="heal">Heal</button>
+          </div>
+          <div class="lp-cond-row" role="group" aria-label="Conditions on the picked combatant">
+            {%- for c in condition_names %}
+            <button type="button" class="lp-cond-btn" data-cond="{{ c }}" aria-pressed="{{ 'true' if c == 'Prone' else 'false' }}">{{ c }}</button>
+            {%- endfor %}
+          </div>
+        </div>
+        <p class="lp-sr" aria-live="polite" data-live>Round 2. Kael Thorne's turn.</p>
+      </div>
+    </figure>
   </div>
 </section>
 
