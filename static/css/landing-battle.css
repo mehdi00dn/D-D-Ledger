@@ -1,0 +1,118 @@
+/* DL-188: the landing page's battle preview (section 03, IMG-05).  A tracker in miniature, on paper, the way the app's own battle page reads: the order down the left,
+   a hit point bar on every row, and a tray under it for damage, healing and conditions.  Demo data only (nothing is saved or sent).
+   Loaded after landing-previews.css, whose .lp frame, easing and entrance classes it uses.  No inline styles (the Content-Security-Policy forbids them). */
+
+.lp-battle-frame { background: var(--paper-base); }
+.lp-tracker { --hp-w: clamp(84px, 24cqi, 128px); display: grid; border: 0; border-radius: 0; box-shadow: none; color: var(--paper-ink); }
+.lp-sr { position: absolute; inline-size: 1px; block-size: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ---- the head: the encounter, the round, and the button that moves the order ---- */
+.lp-tr-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: clamp(16px, 3.6cqi, 22px) clamp(16px, 3.6cqi, 24px) 12px; }
+.lp-tr-name { font: 500 clamp(1.5rem, 5.4cqi, 2rem)/1.05 var(--font-display); letter-spacing: -0.015em; color: var(--paper-ink); }
+.lp-tr-sub { margin-block-start: 5px; font-size: 13px; font-weight: 600; color: var(--paper-ink-dim); }
+.lp-tr-sub b { display: inline-block; min-inline-size: 1ch; font-variant-numeric: tabular-nums; color: var(--paper-ink); }
+.lp-next { display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px 10px 18px; border: 1px solid rgba(20, 24, 19, 0.5); border-radius: 12px; background: var(--oak-charcoal-700); font: 600 14px/1.1 var(--font-body); color: var(--oak-parchment-50); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; white-space: nowrap;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 6px 12px -6px rgba(0, 0, 0, 0.6); }
+.lp-next svg { inline-size: 16px; block-size: 16px; fill: none; stroke: var(--oak-brass-300); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+@media (hover: hover) { .lp-next:hover { background: var(--oak-charcoal-600); } }
+.lp-next:focus-visible, .lp-btn:focus-visible, .lp-step-btn:focus-visible, .lp-cond-btn:focus-visible, .lp-amount-input:focus-visible { outline: 2px solid var(--oak-brass-300); outline-offset: 2px; }
+.lp-who-pick:focus-visible { outline: 2px solid var(--paper-accent-ink); outline-offset: -2px; }
+
+/* ---- the order ---- */
+.lp-order { display: grid; padding-inline: 8px; }
+.lp-who { position: relative; border-block-start: 1px solid var(--paper-line); }
+.lp-who:first-child { border-block-start-color: var(--paper-line-strong); }
+.lp-who-pick { display: grid; grid-template-columns: 38px 40px minmax(0, 1fr) var(--hp-w); align-items: center; gap: 10px; inline-size: 100%; min-block-size: 56px; padding: 7px 10px 7px 8px; border: 0; border-radius: 12px; background: none; text-align: start; color: var(--paper-ink); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.lp-who.is-turn { background: linear-gradient(90deg, rgba(185, 154, 87, 0.26), rgba(185, 154, 87, 0.05)); border-radius: 12px; }
+.lp-who.is-turn + .lp-who, .lp-who.is-turn { border-block-start-color: transparent; }
+.lp-who-pick[aria-checked="true"] { box-shadow: inset 0 0 0 2px var(--paper-accent-ink); }
+@media (hover: hover) { .lp-who-pick[aria-checked="false"]:hover { background: rgba(255, 252, 244, 0.45); } }
+
+.lp-who-init { display: grid; place-items: center; align-content: center; inline-size: 38px; block-size: 38px; border: 1px solid var(--paper-line-strong); border-radius: 10px; background: var(--bg-panel-inset); font: 500 1.2rem/1 var(--font-display); font-variant-numeric: tabular-nums; color: var(--paper-ink); }
+.lp-who-init small { font: 600 8px/1 var(--font-body); letter-spacing: 0.14em; text-transform: uppercase; color: var(--paper-ink-dim); }
+.lp-who.is-turn .lp-who-init { background: var(--oak-charcoal-700); border-color: var(--oak-charcoal-700); color: var(--oak-brass-300); }
+.lp-who.is-turn .lp-who-init small { color: rgba(237, 228, 207, 0.7); }
+.lp-who-art { display: block; inline-size: 40px; aspect-ratio: 1; border-radius: 50%; overflow: hidden; background: rgba(255, 252, 244, 0.7); box-shadow: 0 0 0 2px rgba(98, 70, 30, 0.3), 0 4px 8px -3px rgba(30, 20, 8, 0.5); }
+.lp-who-art img { display: block; inline-size: 100%; block-size: 100%; object-fit: cover; }
+.lp-who-main { display: grid; gap: 3px; min-inline-size: 0; }
+.lp-who-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 1.12rem/1.15 var(--font-display); color: var(--paper-ink); }
+.lp-who-sub { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; min-block-size: 18px; font-size: 11.5px; font-weight: 600; color: var(--paper-ink-dim); }
+.lp-side { font-size: 9.5px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--paper-accent-ink); }
+.lp-side--goblins { color: #8a4a3c; }
+.lp-who-ac { font-variant-numeric: tabular-nums; }
+.lp-conds { display: contents; }
+.lp-cond { padding: 1px 7px; border-radius: 999px; background: var(--oak-charcoal-700); font-size: 10px; font-weight: 600; letter-spacing: 0.04em; color: var(--oak-parchment-100); }
+.lp-cond--down { background: #7d3a30; }
+
+/* the hit point bar: the fill is a scale, so it can be animated without layout */
+.lp-hp { display: grid; gap: 5px; min-inline-size: 0; }
+.lp-hp-bar { position: relative; display: block; block-size: 8px; border-radius: 999px; background: rgba(50, 36, 14, 0.2); box-shadow: inset 0 1px 2px rgba(30, 20, 8, 0.35); overflow: hidden; }
+.lp-hp-bar i { position: absolute; inset: 0; border-radius: inherit; background: var(--oak-moss-500); transform-origin: left center; transform: scaleX(var(--p, 1)); }
+.lp-who.is-hurt .lp-hp-bar i { background: var(--oak-brass-600); }
+.lp-who.is-low .lp-hp-bar i { background: #a8483c; }
+.lp-hp-num { font-size: 11.5px; font-weight: 600; text-align: end; font-variant-numeric: tabular-nums; color: var(--paper-ink-dim); }
+.lp-hp-num b { font: 500 1.2rem/1 var(--font-display); color: var(--paper-ink); }
+.lp-who.is-down .lp-who-art, .lp-who.is-down .lp-who-name { opacity: 0.55; }
+.lp-who.is-down .lp-who-art { filter: grayscale(1); }
+.lp-who.is-down .lp-who-name { text-decoration: line-through; text-decoration-thickness: 1px; }
+
+/* the number that rises off a row when it takes damage or is healed */
+.lp-delta { position: absolute; inset-block-start: 8px; inset-inline-end: calc(var(--hp-w) + 34px); pointer-events: none; font: 500 1.35rem/1 var(--font-display); font-variant-numeric: tabular-nums; text-shadow: 0 1px 0 rgba(255, 252, 244, 0.8); }
+.lp-delta--dmg { color: #9b3a2e; }
+.lp-delta--heal { color: var(--oak-moss-700); }
+
+/* ---- the tray: who it is on, how much, damage or heal, and the conditions ---- */
+.lp-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 10px 14px; margin: 10px 12px 12px; padding: 12px 14px; border-radius: 14px; background: var(--oak-charcoal-700); box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.5), inset 0 -1px 0 rgba(255, 255, 255, 0.05); color: var(--oak-parchment-200); }
+.lp-target { min-inline-size: 0; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: rgba(237, 228, 207, 0.62); }
+.lp-target b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-block-start: 2px; font: 500 1.2rem/1.15 var(--font-display); letter-spacing: 0; text-transform: none; color: var(--oak-parchment-50); }
+.lp-amount { display: inline-flex; align-items: center; border: 1px solid rgba(237, 228, 207, 0.22); border-radius: 12px; background: rgba(255, 255, 255, 0.05); }
+.lp-step-btn { inline-size: 34px; block-size: 38px; border: 0; background: none; font: 500 1.3rem/1 var(--font-display); color: var(--oak-parchment-100); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; border-radius: 11px; }
+.lp-amount-input { inline-size: 44px; block-size: 38px; padding: 0; border: 0; background: none; text-align: center; font: 500 1.2rem/1 var(--font-display); font-variant-numeric: tabular-nums; color: var(--oak-parchment-50); -moz-appearance: textfield; appearance: textfield; }
+.lp-amount-input::-webkit-outer-spin-button, .lp-amount-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.lp-apply { display: inline-flex; gap: 8px; }
+.lp-btn { padding: 0 16px; block-size: 40px; border: 1px solid transparent; border-radius: 12px; font: 600 13.5px/1 var(--font-body); color: #fbf6e9; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.lp-btn--dmg { background: #8a372d; border-color: #a8483c; }
+.lp-btn--heal { background: var(--oak-moss-700); border-color: var(--oak-moss-500); }
+.lp-cond-row { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; padding-block-start: 10px; border-block-start: 1px solid rgba(237, 228, 207, 0.1); }
+.lp-cond-btn { padding: 6px 12px; border: 1px solid rgba(237, 228, 207, 0.24); border-radius: 999px; background: none; font: 600 12px/1.2 var(--font-body); color: var(--oak-parchment-200); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.lp-cond-btn[aria-pressed="true"] { background: var(--oak-parchment-100); border-color: var(--oak-parchment-100); color: var(--oak-charcoal-700); }
+@media (hover: hover) {
+  .lp-step-btn:hover { background: rgba(237, 228, 207, 0.1); }
+  .lp-cond-btn[aria-pressed="false"]:hover { border-color: var(--oak-brass-300); color: var(--oak-parchment-50); }
+  .lp-btn--dmg:hover { background: #9b3f34; }
+  .lp-btn--heal:hover { background: #4d6247; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .lp-who, .lp-who-pick, .lp-who-init, .lp-cond-btn { transition: background-color 200ms ease, box-shadow 200ms ease, color 160ms ease, border-color 160ms ease; }
+  .lp-who-art, .lp-who-name { transition: opacity 240ms ease, filter 240ms ease; }
+  .lp-hp-bar i { transition: transform 320ms var(--lp-ease), background-color 240ms ease; }
+  .lp-next, .lp-btn, .lp-step-btn { transition: transform 160ms var(--lp-ease), background-color 160ms ease; }
+  .lp-next:active, .lp-btn:active, .lp-step-btn:active { transform: scale(0.96); }
+  .lp-who-pick:active { transform: scale(0.99); }
+  .lp-tr-sub b.is-new { animation: lp-round 320ms var(--lp-ease); }
+  .lp-delta { animation: lp-float 800ms var(--lp-ease) both; }
+  @keyframes lp-float { 0% { opacity: 0; transform: translateY(8px) scale(0.9); } 20% { opacity: 1; transform: translateY(0) scale(1); } 100% { opacity: 0; transform: translateY(-16px); } }
+  @keyframes lp-round { from { transform: translateY(-6px); opacity: 0.2; } to { transform: none; opacity: 1; } }
+}
+@media (prefers-reduced-motion: reduce) { .lp-delta { display: none; } }
+
+/* ---------- Narrow frames (the frame is measured, not the window) ---------- */
+@container (max-width: 520px) {
+  .lp-tracker { --hp-w: 74px; }
+  .lp-who-pick { grid-template-columns: 34px 36px minmax(0, 1fr) var(--hp-w); gap: 8px; padding-inline: 6px 8px; }
+  .lp-who-init { inline-size: 34px; block-size: 34px; }
+  .lp-who-art { inline-size: 36px; }
+  .lp-who-name { font-size: 1.02rem; }
+  .lp-controls { grid-template-columns: 1fr auto; }
+  .lp-target { grid-column: 1 / -1; }
+  .lp-apply { grid-column: 1 / -1; }
+  .lp-apply .lp-btn { flex: 1; block-size: 44px; }
+  .lp-amount { justify-self: start; }
+  .lp-cond-btn { padding-block: 8px; }
+}
+@container (max-width: 400px) {
+  .lp-tr-head { align-items: flex-start; }
+  .lp-next { padding-inline: 14px 12px; }
+  .lp-side { display: none; }
+}
