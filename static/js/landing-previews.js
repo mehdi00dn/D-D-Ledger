@@ -1,4 +1,4 @@
-// DL-186, DL-187: the landing page previews.  Small working scenes from the product that fill the frames on the home page.  Demo data only: every control
+// DL-186, DL-187, DL-188: the landing page previews.  Small working scenes from the product that fill the frames on the home page.  Demo data only: every control
 // changes state in this page and nothing is saved, sent or read.  Without this script a preview still shows its first state (the markup carries it);
 // the script only makes it respond.  Pieces are found by data-lp="name" and set up one at a time, so one that is missing from the page, or one that
 // breaks, never stops the rest.
@@ -225,6 +225,136 @@
       });
     });
     tally();
+  };
+
+  // -- 03: the battle tracker.  Pick who you are acting on, then Damage or Heal (the bar and the number move, a number rises off the row, at 0 they are down); toggle conditions;
+  //    Next turn moves the brass marker down the order, skips anyone who is down, and starts a new round when it wraps. --
+  pieces.battle = function (root) {
+    var rows = $$('.lp-who', root);
+    var picks = $$('.lp-who-pick', root);
+    var roundEl = $$('[data-round]', root)[0];
+    var targetEl = $$('[data-target]', root)[0];
+    var live = $$('[data-live]', root)[0];
+    var amount = $$('[data-amount]', root)[0];
+    var condBtns = $$('.lp-cond-btn', root);
+    var round = parseInt(roundEl ? roundEl.textContent : '1', 10) || 1;
+    var turn = Math.max(0, rows.map(function (r) { return r.classList.contains('is-turn'); }).indexOf(true));
+    var sel = Math.max(0, picks.map(function (p) { return p.getAttribute('aria-checked') === 'true'; }).indexOf(true));
+    var hero = rows.map(function (r) {
+      var conds = {};
+      $$('.lp-cond', r).forEach(function (c) { conds[c.textContent] = true; });
+      return { el: r, name: r.getAttribute('data-name'), ac: r.getAttribute('data-ac'), hp: parseInt(r.getAttribute('data-hp'), 10), max: parseInt(r.getAttribute('data-max'), 10), conds: conds };
+    });
+
+    function say(msg) { if (live) live.textContent = msg; }
+    function condList(h) { return Object.keys(h.conds).filter(function (k) { return h.conds[k]; }); }
+
+    function draw(i) {
+      var h = hero[i], r = h.el, frac = h.max ? h.hp / h.max : 0;
+      var bar = $$('.lp-hp-bar i', r)[0], num = $$('.lp-hp-num b', r)[0], box = $$('.lp-conds', r)[0];
+      if (bar) bar.style.setProperty('--p', frac.toFixed(3));
+      if (num) num.textContent = String(h.hp);
+      r.setAttribute('data-hp', String(h.hp));
+      r.classList.toggle('is-down', h.hp <= 0);
+      r.classList.toggle('is-low', h.hp > 0 && frac <= 0.25);
+      r.classList.toggle('is-hurt', h.hp > 0 && frac > 0.25 && frac <= 0.6);
+      if (box) {
+        while (box.firstChild) box.removeChild(box.firstChild);
+        var list = condList(h);
+        if (h.hp <= 0) { var d = document.createElement('span'); d.className = 'lp-cond lp-cond--down'; d.textContent = 'Down'; box.appendChild(d); }
+        list.forEach(function (c) { var s = document.createElement('span'); s.className = 'lp-cond'; s.textContent = c; box.appendChild(s); });
+      }
+      var parts = [h.name, h.hp + ' of ' + h.max + ' hit points', 'armor class ' + h.ac];
+      if (h.hp <= 0) parts.push('down'); else if (condList(h).length) parts.push(condList(h).join(', '));
+      picks[i].setAttribute('aria-label', parts.join(', '));
+    }
+
+    function drawControls() {
+      var h = hero[sel];
+      if (targetEl) targetEl.textContent = h.name;
+      condBtns.forEach(function (b) { b.setAttribute('aria-pressed', h.conds[b.getAttribute('data-cond')] ? 'true' : 'false'); });
+    }
+
+    function pick(btn, focus) {
+      var i = picks.indexOf(btn);
+      if (i < 0) return;
+      sel = i;
+      picks.forEach(function (p, k) { p.setAttribute('aria-checked', k === i ? 'true' : 'false'); p.tabIndex = k === i ? 0 : -1; });
+      drawControls();
+      if (focus) btn.focus();
+    }
+    picks.forEach(function (p) { p.addEventListener('click', function () { pick(p); }); });
+    roving(picks, pick);
+
+    function amountValue() {
+      var n = parseInt(amount && amount.value, 10);
+      if (isNaN(n) || n < 1) n = 1;
+      if (n > 99) n = 99;
+      return n;
+    }
+    if (amount) amount.addEventListener('change', function () { amount.value = String(amountValue()); });
+    $$('.lp-step-btn', root).forEach(function (b) {
+      b.addEventListener('click', function () {
+        var n = amountValue() + parseInt(b.getAttribute('data-step'), 10);
+        if (amount) amount.value = String(Math.max(1, Math.min(99, n)));
+      });
+    });
+
+    // a number that rises off the row: what was dealt or healed
+    function rise(i, text, kind) {
+      if (reduceMotion) return;
+      var s = document.createElement('span');
+      s.className = 'lp-delta lp-delta--' + kind;
+      s.textContent = text;
+      hero[i].el.appendChild(s);
+      var gone = function () { if (s.parentNode) s.parentNode.removeChild(s); };
+      s.addEventListener('animationend', gone);
+      window.setTimeout(gone, 1100);
+    }
+
+    function apply(kind) {
+      var h = hero[sel], n = amountValue(), was = h.hp;
+      if (kind === 'damage') h.hp = Math.max(0, h.hp - n); else h.hp = Math.min(h.max, h.hp + n);
+      var change = Math.abs(h.hp - was);
+      draw(sel);
+      if (!change) { say(h.name + (kind === 'heal' ? ' is already at full hit points.' : ' is already down.')); return; }
+      rise(sel, (kind === 'damage' ? '\u2212' : '+') + change, kind === 'damage' ? 'dmg' : 'heal');
+      if (kind === 'damage') say(h.name + ' takes ' + change + ' damage, ' + (h.hp > 0 ? h.hp + ' of ' + h.max + ' hit points left.' : 'and is down.'));
+      else say(h.name + ' heals ' + change + (was <= 0 ? ' and is back up.' : '.') + ' ' + h.hp + ' of ' + h.max + ' hit points.');
+    }
+    $$('[data-apply]', root).forEach(function (b) { b.addEventListener('click', function () { apply(b.getAttribute('data-apply')); }); });
+
+    condBtns.forEach(function (b) {
+      b.addEventListener('click', function () {
+        var name = b.getAttribute('data-cond'), h = hero[sel];
+        h.conds[name] = !h.conds[name];
+        draw(sel);
+        drawControls();
+        say(h.name + (h.conds[name] ? ' is ' : ' is no longer ') + name.toLowerCase() + '.');
+      });
+    });
+
+    var next = $$('[data-next]', root)[0];
+    if (next) next.addEventListener('click', function () {
+      var i = turn, wrapped = false, guard = 0;
+      do {
+        i = (i + 1) % hero.length;
+        if (i <= turn) wrapped = true;
+        guard++;
+      } while (hero[i].hp <= 0 && guard <= hero.length);
+      if (hero[i].hp <= 0) { say('Everyone is down.'); return; }
+      rows[turn].classList.remove('is-turn'); rows[turn].removeAttribute('aria-current');
+      turn = i;
+      rows[turn].classList.add('is-turn'); rows[turn].setAttribute('aria-current', 'true');
+      if (wrapped) {
+        round += 1;
+        if (roundEl) { roundEl.textContent = String(round); roundEl.classList.remove('is-new'); void roundEl.offsetWidth; roundEl.classList.add('is-new'); }
+      }
+      say((wrapped ? 'Round ' + round + '. ' : '') + hero[turn].name + '\u2019s turn.');
+    });
+
+    hero.forEach(function (h, i) { draw(i); });
+    drawControls();
   };
 
   $$('[data-lp]').forEach(function (root) {
