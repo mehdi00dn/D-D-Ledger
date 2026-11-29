@@ -1,0 +1,5 @@
+# GitHub Pages only. The app is deployed by Vercel, so nothing depends on this.
+# Keep Jekyll away from the README: it quotes Jinja template tags, which Liquid
+# reads as its own and fails on.
+exclude:
+  - README.md
