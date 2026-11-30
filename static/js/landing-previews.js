@@ -227,14 +227,20 @@
     tally();
   };
 
-  // -- 03: the battle tracker.  Pick who you are acting on, then Damage or Heal (the bar and the number move, a number rises off the row, at 0 they are down); toggle conditions;
-  //    Next turn moves the brass marker down the order, skips anyone who is down, and starts a new round when it wraps. --
+  // -- 03: the battle tracker.  Pick who you are acting on, then Damage or Heal (the bar and the number move, a rust trail shows what was lost, a number rises off the row);
+  //    toggle conditions; Next turn moves the brass marker down the order and the track above it, and starts a new round when it wraps.  An NPC at 0 is down; a player at 0
+  //    makes a death save at the start of their turn (three passes: stable, three fails: gone), takes a fail from damage, and is back up with any healing.  Everything is said in the log. --
   pieces.battle = function (root) {
     var rows = $$('.lp-who', root);
     var picks = $$('.lp-who-pick', root);
+    var segs = $$('.lp-track li', root);
     var roundEl = $$('[data-round]', root)[0];
+    var elapsedEl = $$('[data-elapsed]', root)[0];
     var targetEl = $$('[data-target]', root)[0];
-    var live = $$('[data-live]', root)[0];
+    var statsEl = $$('[data-target-stats]', root)[0];
+    var targetImg = $$('[data-target-img]', root)[0];
+    var logEl = $$('[data-log]', root)[0];
+    var logText = $$('[data-log-text]', root)[0];
     var amount = $$('[data-amount]', root)[0];
     var condBtns = $$('.lp-cond-btn', root);
     var round = parseInt(roundEl ? roundEl.textContent : '1', 10) || 1;
@@ -242,37 +248,106 @@
     var sel = Math.max(0, picks.map(function (p) { return p.getAttribute('aria-checked') === 'true'; }).indexOf(true));
     var hero = rows.map(function (r) {
       var conds = {};
-      $$('.lp-cond', r).forEach(function (c) { conds[c.textContent] = true; });
-      return { el: r, name: r.getAttribute('data-name'), ac: r.getAttribute('data-ac'), hp: parseInt(r.getAttribute('data-hp'), 10), max: parseInt(r.getAttribute('data-max'), 10), conds: conds };
+      $$('.lp-cond[data-cond]', r).forEach(function (c) { conds[c.getAttribute('data-cond')] = true; });
+      var max = parseInt(r.getAttribute('data-max'), 10), hp = parseInt(r.getAttribute('data-hp'), 10);
+      return { el: r, name: r.getAttribute('data-name'), ac: r.getAttribute('data-ac'), hp: hp, max: max, pc: r.getAttribute('data-pc') === '1', conds: conds, ok: 0, bad: 0, frac: max ? hp / max : 0 };
     });
 
-    function say(msg) { if (live) live.textContent = msg; }
+    // icons are the app's own: the conditions from its sprite, the rest cloned from the inert <template> the page carries
+    var condIcons = root.getAttribute('data-cond-icons') || '';
+    var store = $$('template[data-battle-icons]', root)[0];
+    var isCond = { prone: 1, poisoned: 1, frightened: 1, stunned: 1 };
+    function icon(id) {
+      if (isCond[id]) {
+        var ns = 'http://www.w3.org/2000/svg';
+        var svg = document.createElementNS(ns, 'svg'), use = document.createElementNS(ns, 'use');
+        svg.setAttribute('class', 'lp-ico'); svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('focusable', 'false');
+        use.setAttribute('href', condIcons + '#' + id);
+        svg.appendChild(use);
+        return svg;
+      }
+      var src = store && store.content ? store.content.querySelector('[data-i="' + id + '"] svg') : null;
+      return src ? src.cloneNode(true) : document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    }
+    function chip(cls, id, label, cond) {
+      var s = document.createElement('span');
+      s.className = 'lp-cond' + (cls ? ' ' + cls : '');
+      if (cond) s.setAttribute('data-cond', cond);
+      if (id) s.appendChild(icon(id));
+      s.appendChild(document.createTextNode(label));
+      return s;
+    }
+
+    // what a combatant is: up, down (an NPC at 0), dying / stable / dead (a player at 0)
+    function status(h) {
+      if (h.hp > 0) return 'up';
+      if (!h.pc) return 'down';
+      if (h.bad >= 3) return 'dead';
+      if (h.ok >= 3) return 'stable';
+      return 'dying';
+    }
+    function skipped(h) { var s = status(h); return s === 'down' || s === 'dead' || s === 'stable'; }
     function condList(h) { return Object.keys(h.conds).filter(function (k) { return h.conds[k]; }); }
 
-    function draw(i) {
-      var h = hero[i], r = h.el, frac = h.max ? h.hp / h.max : 0;
-      var bar = $$('.lp-hp-bar i', r)[0], num = $$('.lp-hp-num b', r)[0], box = $$('.lp-conds', r)[0];
+    // the log: one line, and it is the live region, so a screen reader hears it as it changes
+    function say(msg, kind, id) {
+      if (logText) logText.textContent = msg;
+      if (!logEl) return;
+      logEl.classList.remove('is-dmg', 'is-heal', 'is-new');
+      if (kind) logEl.classList.add(kind);
+      var old = $$('svg', logEl)[0];
+      if (old && id) logEl.replaceChild(icon(id), old);
+      void logEl.offsetWidth;
+      logEl.classList.add('is-new');
+    }
+
+    function draw(i, instant) {
+      var h = hero[i], r = h.el, frac = h.max ? h.hp / h.max : 0, st = status(h);
+      var bar = $$('.lp-hp-bar i', r)[0], ghost = $$('.lp-hp-bar u', r)[0], num = $$('.lp-hp-num b', r)[0], box = $$('.lp-conds', r)[0];
       if (bar) bar.style.setProperty('--p', frac.toFixed(3));
+      if (ghost) {
+        window.clearTimeout(h.gt);
+        if (instant || reduceMotion) ghost.style.setProperty('--g', frac.toFixed(3));
+        else { ghost.style.setProperty('--g', Math.max(h.frac, frac).toFixed(3)); h.gt = window.setTimeout(function () { ghost.style.setProperty('--g', frac.toFixed(3)); }, 60); }
+      }
+      h.frac = frac;
       if (num) num.textContent = String(h.hp);
       r.setAttribute('data-hp', String(h.hp));
-      r.classList.toggle('is-down', h.hp <= 0);
-      r.classList.toggle('is-low', h.hp > 0 && frac <= 0.25);
-      r.classList.toggle('is-hurt', h.hp > 0 && frac > 0.25 && frac <= 0.6);
+      r.classList.toggle('is-down', st !== 'up');
+      r.classList.toggle('is-dead', st === 'dead');
+      r.classList.toggle('is-saving', st === 'dying' || st === 'stable' || st === 'dead');
+      r.classList.toggle('is-low', st === 'up' && frac <= 0.25);
+      r.classList.toggle('is-hurt', st === 'up' && frac > 0.25 && frac <= 0.6);
+      $$('.lp-pips--ok s', r).forEach(function (p, k) { p.classList.toggle('is-on', k < h.ok); });
+      $$('.lp-pips--bad s', r).forEach(function (p, k) { p.classList.toggle('is-on', k < h.bad); });
       if (box) {
         while (box.firstChild) box.removeChild(box.firstChild);
-        var list = condList(h);
-        if (h.hp <= 0) { var d = document.createElement('span'); d.className = 'lp-cond lp-cond--down'; d.textContent = 'Down'; box.appendChild(d); }
-        list.forEach(function (c) { var s = document.createElement('span'); s.className = 'lp-cond'; s.textContent = c; box.appendChild(s); });
+        if (st === 'down') box.appendChild(chip('lp-cond--down', 'skull', 'Down'));
+        else if (st === 'dying') box.appendChild(chip('lp-cond--down', 'skull', 'Dying'));
+        else if (st === 'dead') box.appendChild(chip('lp-cond--down', 'skull', 'Dead'));
+        else if (st === 'stable') box.appendChild(chip('lp-cond--stable', 'heal', 'Stable'));
+        else if (h.hp * 2 <= h.max) box.appendChild(chip('lp-cond--blood', '', 'Bloodied'));
+        condList(h).forEach(function (c) { box.appendChild(chip('', c.toLowerCase(), c, c)); });
       }
       var parts = [h.name, h.hp + ' of ' + h.max + ' hit points', 'armor class ' + h.ac];
-      if (h.hp <= 0) parts.push('down'); else if (condList(h).length) parts.push(condList(h).join(', '));
+      if (st === 'dying') parts.push('dying, ' + h.ok + ' death save passes, ' + h.bad + ' fails');
+      else if (st !== 'up') parts.push(st);
+      else if (h.hp * 2 <= h.max) parts.push('bloodied');
+      if (condList(h).length) parts.push(condList(h).join(', '));
       picks[i].setAttribute('aria-label', parts.join(', '));
     }
 
     function drawControls() {
       var h = hero[sel];
       if (targetEl) targetEl.textContent = h.name;
+      if (statsEl) statsEl.textContent = h.hp + ' of ' + h.max + ' hit points \u00b7 AC ' + h.ac;
+      var img = $$('img', picks[sel])[0];
+      if (targetImg && img) targetImg.src = img.getAttribute('src');
       condBtns.forEach(function (b) { b.setAttribute('aria-pressed', h.conds[b.getAttribute('data-cond')] ? 'true' : 'false'); });
+    }
+
+    function drawTrack() {
+      segs.forEach(function (s, k) { s.classList.toggle('is-past', k < turn); s.classList.toggle('is-now', k === turn); });
     }
 
     function pick(btn, focus) {
@@ -305,7 +380,8 @@
       if (reduceMotion) return;
       var s = document.createElement('span');
       s.className = 'lp-delta lp-delta--' + kind;
-      s.textContent = text;
+      s.appendChild(icon(kind === 'dmg' ? 'damage' : 'heal'));
+      s.appendChild(document.createTextNode(text));
       hero[i].el.appendChild(s);
       var gone = function () { if (s.parentNode) s.parentNode.removeChild(s); };
       s.addEventListener('animationend', gone);
@@ -313,16 +389,36 @@
     }
 
     function apply(kind) {
-      var h = hero[sel], n = amountValue(), was = h.hp;
-      if (kind === 'damage') h.hp = Math.max(0, h.hp - n); else h.hp = Math.min(h.max, h.hp + n);
+      var h = hero[sel], n = amountValue(), was = h.hp, st = status(h);
+      if (kind === 'damage') {
+        if (st === 'dead') { say(h.name + ' is already dead.', '', 'skull'); return; }
+        if (st === 'down') { say(h.name + ' is already down.', '', 'skull'); return; }
+        if (st === 'dying' || st === 'stable') {            // damage on a player at 0 is a failed death save
+          h.bad += 1; h.ok = st === 'stable' ? 0 : h.ok;
+          draw(sel);
+          rise(sel, '\u2212' + n, 'dmg');
+          say(h.name + (status(h) === 'dead' ? ' takes ' + n + ' damage, fails a death save and dies.' : ' takes ' + n + ' damage at 0: a failed death save (' + h.bad + ' of 3).'), 'is-dmg', status(h) === 'dead' ? 'skull' : 'damage');
+          return;
+        }
+        h.hp = Math.max(0, h.hp - n);
+      } else {
+        if (st === 'dead') { say(h.name + ' is beyond healing.', '', 'skull'); return; }
+        h.hp = Math.min(h.max, h.hp + n);
+        if (h.hp > 0) { h.ok = 0; h.bad = 0; }
+      }
       var change = Math.abs(h.hp - was);
       draw(sel);
-      if (!change) { say(h.name + (kind === 'heal' ? ' is already at full hit points.' : ' is already down.')); return; }
+      drawControls();
+      if (!change) { say(h.name + ' is already at full hit points.', '', 'heal'); return; }
       rise(sel, (kind === 'damage' ? '\u2212' : '+') + change, kind === 'damage' ? 'dmg' : 'heal');
-      if (kind === 'damage') say(h.name + ' takes ' + change + ' damage, ' + (h.hp > 0 ? h.hp + ' of ' + h.max + ' hit points left.' : 'and is down.'));
-      else say(h.name + ' heals ' + change + (was <= 0 ? ' and is back up.' : '.') + ' ' + h.hp + ' of ' + h.max + ' hit points.');
+      if (kind === 'damage') {
+        var after = status(h);
+        say(h.name + ' takes ' + change + ' damage' + (after === 'up' ? ': ' + h.hp + ' of ' + h.max + ' hit points left' + (h.hp * 2 <= h.max && was * 2 > h.max ? ', and is bloodied.' : '.') : after === 'down' ? ' and is down.' : ' and drops to 0.'), 'is-dmg', after === 'up' ? 'damage' : 'skull');
+      } else {
+        say(h.name + ' heals ' + change + (was <= 0 ? ' and is back on their feet: ' : ': ') + h.hp + ' of ' + h.max + ' hit points.', 'is-heal', 'heal');
+      }
     }
-    $$('[data-apply]', root).forEach(function (b) { b.addEventListener('click', function () { apply(b.getAttribute('data-apply')); }); });
+    $$('[data-apply]', root).forEach(function (b) { b.addEventListener('click', function () { apply(b.getAttribute('data-apply')); drawControls(); }); });
 
     condBtns.forEach(function (b) {
       b.addEventListener('click', function () {
@@ -330,9 +426,24 @@
         h.conds[name] = !h.conds[name];
         draw(sel);
         drawControls();
-        say(h.name + (h.conds[name] ? ' is ' : ' is no longer ') + name.toLowerCase() + '.');
+        say(h.name + (h.conds[name] ? ' is ' : ' is no longer ') + name.toLowerCase() + '.', '', name.toLowerCase());
       });
     });
+
+    // a player at 0 on their turn: the save is rolled for them, as in the app
+    function deathSave(h) {
+      var d = die(20), msg;
+      if (d === 20) { h.hp = 1; h.ok = 0; h.bad = 0; msg = h.name + ' rolls a natural 20 on a death save and is back up with 1 hit point.'; }
+      else if (d === 1) { h.bad += 2; msg = h.name + ' rolls a natural 1 on a death save: two fails (' + Math.min(h.bad, 3) + ' of 3).'; }
+      else if (d >= 10) { h.ok += 1; msg = h.name + ' rolls ' + d + ' on a death save: a pass (' + h.ok + ' of 3).'; }
+      else { h.bad += 1; msg = h.name + ' rolls ' + d + ' on a death save: a fail (' + h.bad + ' of 3).'; }
+      var st = status(h);
+      if (st === 'stable') msg += ' ' + h.name + ' is stable.';
+      if (st === 'dead') msg += ' ' + h.name + ' has died.';
+      return { msg: msg, icon: st === 'dead' ? 'skull' : st === 'stable' || h.hp > 0 ? 'heal' : 'skull', kind: d >= 10 ? 'is-heal' : 'is-dmg' };
+    }
+
+    function elapsed() { return round <= 1 ? 'Opening round' : ((round - 1) * 6) + ' seconds in'; }
 
     var next = $$('[data-next]', root)[0];
     if (next) next.addEventListener('click', function () {
@@ -341,20 +452,30 @@
         i = (i + 1) % hero.length;
         if (i <= turn) wrapped = true;
         guard++;
-      } while (hero[i].hp <= 0 && guard <= hero.length);
-      if (hero[i].hp <= 0) { say('Everyone is down.'); return; }
+      } while (skipped(hero[i]) && guard <= hero.length);
+      if (skipped(hero[i])) { say('Nobody is left standing.', '', 'skull'); return; }
       rows[turn].classList.remove('is-turn'); rows[turn].removeAttribute('aria-current');
       turn = i;
       rows[turn].classList.add('is-turn'); rows[turn].setAttribute('aria-current', 'true');
       if (wrapped) {
         round += 1;
         if (roundEl) { roundEl.textContent = String(round); roundEl.classList.remove('is-new'); void roundEl.offsetWidth; roundEl.classList.add('is-new'); }
+        if (elapsedEl) elapsedEl.textContent = elapsed();
       }
-      say((wrapped ? 'Round ' + round + '. ' : '') + hero[turn].name + '\u2019s turn.');
+      drawTrack();
+      var h = hero[turn], lead = wrapped ? 'Round ' + round + '. ' : '';
+      if (status(h) === 'dying') {
+        var res = deathSave(h);
+        draw(turn); drawControls();
+        say(lead + res.msg, res.kind, res.icon);
+      } else {
+        say(lead + h.name + '\u2019s turn.', '', 'next');
+      }
     });
 
-    hero.forEach(function (h, i) { draw(i); });
+    hero.forEach(function (h, i) { draw(i, true); });
     drawControls();
+    drawTrack();
   };
 
   $$('[data-lp]').forEach(function (root) {
