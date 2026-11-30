@@ -59,10 +59,10 @@
    'quote': '', 'note': 'Small fey, chaotic neutral. Challenge 1/4 (50 XP). Nimble Escape: Disengage or Hide as a bonus action.'},
 ] %}
 {#- DL-188: section 03. The encounter, mid-fight: the tutorial's party and the two goblins, with their real armor class and maximum hit points. Initiative and current hit points are the demo's.
-    The first state (round 2, Kael's turn, the Warrior hurt and prone) is carried by markup; the script only moves it on. -#}
+    The first state (round 2, Kael's turn, the Warrior bloodied and prone) is carried by markup; the script only moves it on. -#}
 {% set fight = [
   {'id': 'kael', 'name': 'Kael Thorne', 'side': 'Party', 'img': 'kael-thorne', 'init': 18, 'ac': 19, 'hp': 12, 'max': 12, 'conds': []},
-  {'id': 'gwarrior', 'name': 'Goblin Warrior', 'side': 'Goblins', 'img': 'goblin-warrior', 'init': 15, 'ac': 15, 'hp': 6, 'max': 10, 'conds': ['Prone']},
+  {'id': 'gwarrior', 'name': 'Goblin Warrior', 'side': 'Goblins', 'img': 'goblin-warrior', 'init': 15, 'ac': 15, 'hp': 5, 'max': 10, 'conds': ['Prone']},
   {'id': 'nyx', 'name': 'Nyx', 'side': 'Party', 'img': 'nyx', 'init': 14, 'ac': 14, 'hp': 10, 'max': 10, 'conds': []},
   {'id': 'sera', 'name': 'Sera Veyl', 'side': 'Party', 'img': 'sera-veyl', 'init': 12, 'ac': 14, 'hp': 10, 'max': 10, 'conds': []},
   {'id': 'thalric', 'name': 'Thalric Stonefist', 'side': 'Party', 'img': 'thalric-stonefist', 'init': 10, 'ac': 18, 'hp': 8, 'max': 11, 'conds': []},
@@ -86,6 +86,7 @@
 {% macro die_icon() -%}
 <svg class="lp-die" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2.2l8.6 4.9v9.8L12 21.8l-8.6-4.9V7.1z"/><path class="lp-die-line" d="M12 2.2l8.6 14.7H3.4zM3.4 7.1L12 21.8l8.6-14.7M3.4 16.9h17.2"/></svg>
 {%- endmacro %}
+{% from "_landing_battle_icons.html" import bico, bico_store %}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -334,49 +335,62 @@
         <li>Keep encounter information available to the people who need it.</li>
       </ul>
     </div>
-    {#- IMG-05: the battle tracker: initiative order, hit point bars, damage and healing, conditions.  Pick who you are acting on, then Damage or Heal; Next turn moves the order and the round. -#}
-    <figure class="shot lp lp-battle-frame" data-slot="IMG-05" data-lp="battle" role="group" aria-label="Battle tracker preview. Pick a combatant, then deal damage, heal or add a condition. Next turn moves the initiative.">
+    {#- IMG-05: the battle tracker: round medallion, turn track, initiative order with hit point bars, a tray for damage, healing and conditions, and a one-line log.
+        Pick who you are acting on, then Damage or Heal; Next turn moves the order and the round; a player at 0 makes death saves on their turn. -#}
+    <figure class="shot lp lp-battle-frame" data-slot="IMG-05" data-lp="battle" data-cond-icons="{{ url_for('static', filename='icons/conditions.svg') }}" role="group" aria-label="Battle tracker preview. Pick a combatant, then deal damage, heal or add a condition. Next turn moves the initiative.">
+      {{ bico_store() }}
       <div class="o-paper lp-tracker">
         <header class="lp-tr-head lp-rise lp-rise-1">
-          <div>
+          <span class="lp-medal"><small>Round</small><b data-round>2</b></span>
+          <div class="lp-tr-title">
             <p class="lp-tr-name">Goblin ambush</p>
-            <p class="lp-tr-sub">The Ashen Road · Round <b data-round>2</b></p>
+            <p class="lp-tr-sub"><span data-elapsed>6 seconds in</span><span class="lp-dot" aria-hidden="true">·</span>The Ashen Road</p>
           </div>
-          <button type="button" class="lp-next" data-next>Next turn<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3 8h9.4M8.4 3.6L12.8 8l-4.4 4.4"/></svg></button>
+          <button type="button" class="lp-next" data-next>Next turn{{ bico('next') }}</button>
         </header>
+        <ol class="lp-track lp-rise lp-rise-1" aria-hidden="true">{% for f in fight %}<li{% if loop.first %} class="is-now"{% endif %}></li>{% endfor %}</ol>
         <ol class="lp-order lp-rise lp-rise-2" role="radiogroup" aria-label="Combatants, in initiative order. The picked one is who damage, healing and conditions go to.">
           {%- for f in fight %}
-          <li class="lp-who{% if loop.first %} is-turn{% endif %}" data-name="{{ f.name }}" data-ac="{{ f.ac }}" data-hp="{{ f.hp }}" data-max="{{ f.max }}"{% if loop.first %} aria-current="true"{% endif %}>
+          <li class="lp-who lp-who--{{ f.side | lower }}{% if f.side != 'Party' %} is-npc{% endif %}{% if loop.first %} is-turn{% endif %}" data-name="{{ f.name }}" data-ac="{{ f.ac }}" data-hp="{{ f.hp }}" data-max="{{ f.max }}" data-pc="{{ 1 if f.side == 'Party' else 0 }}"{% if loop.first %} aria-current="true"{% endif %}>
             <button type="button" class="lp-who-pick" role="radio" aria-checked="{{ 'true' if f.id == 'gwarrior' else 'false' }}" tabindex="{{ 0 if f.id == 'gwarrior' else -1 }}">
               <span class="lp-who-init"><small>Init</small>{{ f.init }}</span>
               <span class="lp-who-art"><img src="{{ url_for('static', filename='assets/landing/' ~ f.img ~ '.webp') }}" alt="" width="144" height="144" loading="lazy" decoding="async"></span>
               <span class="lp-who-main">
                 <span class="lp-who-name">{{ f.name }}</span>
-                <span class="lp-who-sub"><span class="lp-side lp-side--{{ f.side | lower }}">{{ f.side }}</span><span class="lp-who-ac">AC {{ f.ac }}</span><span class="lp-conds">{% for c in f.conds %}<span class="lp-cond">{{ c }}</span>{% endfor %}</span></span>
+                <span class="lp-who-sub"><span class="lp-side lp-side--{{ f.side | lower }}">{{ f.side }}</span><span class="lp-who-ac">{{ bico('shield') }}{{ f.ac }}</span><span class="lp-conds">{% if f.hp * 2 <= f.max %}<span class="lp-cond lp-cond--blood">bloodied</span>{% endif %}{% for c in f.conds %}<span class="lp-cond" data-cond="{{ c }}">{{ bico(c | lower) }}{{ c }}</span>{% endfor %}</span></span>
               </span>
-              <span class="lp-hp"><span class="lp-hp-bar"><i></i></span><span class="lp-hp-num"><b>{{ f.hp }}</b>/{{ f.max }}</span></span>
+              <span class="lp-hp">
+                <span class="lp-hp-bar"><u></u><i></i></span>
+                <span class="lp-hp-num"><b>{{ f.hp }}</b>/{{ f.max }}</span>
+                {%- if f.side == 'Party' %}
+                <span class="lp-saves" aria-hidden="true"><span class="lp-pips lp-pips--ok" data-l="Pass"><s></s><s></s><s></s></span><span class="lp-pips lp-pips--bad" data-l="Fail"><s></s><s></s><s></s></span></span>
+                {%- endif %}
+              </span>
             </button>
           </li>
           {%- endfor %}
         </ol>
         <div class="lp-controls lp-rise lp-rise-3">
-          <p class="lp-target">Acting on <b data-target>Goblin Warrior</b></p>
+          <div class="lp-target">
+            <span class="lp-target-art"><img data-target-img src="{{ url_for('static', filename='assets/landing/goblin-warrior.webp') }}" alt="" width="144" height="144" loading="lazy" decoding="async"></span>
+            <span class="lp-target-text"><small>Acting on</small><b data-target>Goblin Warrior</b><span data-target-stats>5 of 10 hit points · AC 15</span></span>
+          </div>
           <div class="lp-amount" role="group" aria-label="Amount">
             <button type="button" class="lp-step-btn" data-step="-1" aria-label="One less">&minus;</button>
             <input type="number" class="lp-amount-input" value="4" min="1" max="99" inputmode="numeric" aria-label="Amount of hit points" data-amount>
             <button type="button" class="lp-step-btn" data-step="1" aria-label="One more">+</button>
           </div>
           <div class="lp-apply">
-            <button type="button" class="lp-btn lp-btn--dmg" data-apply="damage">Damage</button>
-            <button type="button" class="lp-btn lp-btn--heal" data-apply="heal">Heal</button>
+            <button type="button" class="lp-btn lp-btn--dmg" data-apply="damage">{{ bico('damage') }}Damage</button>
+            <button type="button" class="lp-btn lp-btn--heal" data-apply="heal">{{ bico('heal') }}Heal</button>
           </div>
           <div class="lp-cond-row" role="group" aria-label="Conditions on the picked combatant">
             {%- for c in condition_names %}
-            <button type="button" class="lp-cond-btn" data-cond="{{ c }}" aria-pressed="{{ 'true' if c == 'Prone' else 'false' }}">{{ c }}</button>
+            <button type="button" class="lp-cond-btn" data-cond="{{ c }}" aria-pressed="{{ 'true' if c == 'Prone' else 'false' }}">{{ bico(c | lower) }}{{ c }}</button>
             {%- endfor %}
           </div>
+          <p class="lp-log" aria-live="polite" data-log>{{ bico('next') }}<span class="lp-log-text" data-log-text>Round 2. Kael Thorne&rsquo;s turn.</span></p>
         </div>
-        <p class="lp-sr" aria-live="polite" data-live>Round 2. Kael Thorne's turn.</p>
       </div>
     </figure>
   </div>
