@@ -1,4 +1,4 @@
-// DL-186, DL-187, DL-188: the landing page previews.  Small working scenes from the product that fill the frames on the home page.  Demo data only: every control
+// DL-186, DL-187, DL-188, DL-189: the landing page previews.  Small working scenes from the product that fill the frames on the home page.  Demo data only: every control
 // changes state in this page and nothing is saved, sent or read.  Without this script a preview still shows its first state (the markup carries it);
 // the script only makes it respond.  Pieces are found by data-lp="name" and set up one at a time, so one that is missing from the page, or one that
 // breaks, never stops the rest.
@@ -476,6 +476,307 @@
     hero.forEach(function (h, i) { draw(i, true); });
     drawControls();
     drawTrack();
+  };
+
+  // -- 04: the map.  The tutorial's map and grid (22 by 11 squares of 5 ft).  Move: drag a token (it follows the pointer and eases onto its square on release; the arrow keys move it one square);
+  //    a click on a token opens a small menu: show its 30 ft range, hide it from players, lock it in place.  Measure: drag for a straight line read in squares and feet, to one decimal place, as the
+  //    editor does.  Reveal and Cover: paint the fog away or back.  The DM sees through the fog; in a player's view whatever is in it (or hidden) disappears.  The fog is a small canvas
+  //    (16px a square) in the editor's own colour. --
+  pieces.map = function (root) {
+    var CW = 22, CH = 11, FEET = 5, PX = 16, SPEED = 6;
+    var stage = $$('[data-stage]', root)[0];
+    if (!stage) return;
+    var canvas = $$('.lp-fog', root)[0];
+    var ctx = canvas && canvas.getContext ? canvas.getContext('2d', { willReadFrequently: true }) : null;
+    var ruler = $$('.lp-ruler', root)[0], trail = $$('.lp-trail', root)[0];
+    var bubble = $$('.lp-bubble', root)[0], ghost = $$('.lp-ghost', root)[0], brush = $$('.lp-brush', root)[0], range = $$('.lp-range', root)[0];
+    var menu = $$('.lp-menu', root)[0], menuTitle = $$('[data-menu-title]', root)[0], menuItems = $$('.lp-menu-item', root);
+    var hint = $$('[data-hint]', root)[0];
+    var readout = $$('[data-readout-text]', root)[0];
+    var tools = $$('.lp-tool[data-tool]', root);
+    var viewBtn = $$('[data-view-toggle]', root)[0];
+    var tokens = $$('.lp-tok', root).map(function (el) { return { el: el, name: el.getAttribute('data-name'), x: parseFloat(el.getAttribute('data-x')), y: parseFloat(el.getAttribute('data-y')), hidden: false, locked: false }; });
+    var tool = 'move', drag = null, frame = 0, suppress = false, menuTok = null, rangeTok = null;
+    var idle = { move: 'Pick Measure, then drag across the map.', measure: 'Drag across the map to measure.', reveal: 'Drag over the fog to reveal what is under it.', cover: 'Drag to cover the map with fog again.' };
+
+    function say(msg) { if (readout) readout.textContent = msg; }
+    function quiet() { if (hint) hint.classList.add('is-gone'); }
+    function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+    function cells(e) {
+      var r = stage.getBoundingClientRect();
+      return { x: clamp((e.clientX - r.left) / r.width * CW, 0, CW), y: clamp((e.clientY - r.top) / r.height * CH, 0, CH) };
+    }
+    function centre(p) { return { x: clamp(Math.floor(p.x) + 0.5, 0.5, CW - 0.5), y: clamp(Math.floor(p.y) + 0.5, 0.5, CH - 0.5) }; }
+    function at(el, p) { el.style.left = (p.x / CW * 100).toFixed(4) + '%'; el.style.top = (p.y / CH * 100).toFixed(4) + '%'; }
+    function reads(a, b) {                                   // the straight-line distance, in squares and feet, to one decimal place
+      var len = Math.sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y));
+      var n = Math.round(len * 10) / 10, ft = Math.round(len * FEET * 10) / 10;
+      return { len: len, text: n + (n === 1 ? ' square' : ' squares') + ' \u00b7 ' + ft + ' ft' };
+    }
+
+    // ---- the fog ----
+    function stamp(c, r, erase) {
+      var x = c.x * PX, y = c.y * PX, rad = r * PX, g = ctx.createRadialGradient(x, y, 0, x, y, rad);
+      var col = erase ? '0,0,0' : '205,209,215';
+      g.addColorStop(0, 'rgba(' + col + ',1)'); g.addColorStop(0.55, 'rgba(' + col + ',0.92)'); g.addColorStop(1, 'rgba(' + col + ',0)');
+      ctx.globalCompositeOperation = erase ? 'destination-out' : 'source-over';
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(x, y, rad, 0, Math.PI * 2); ctx.fill();
+    }
+    function line(a, b, r, erase) {
+      var d = Math.sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y)), steps = Math.max(1, Math.ceil(d / (r * 0.3)));
+      for (var i = 1; i <= steps; i++) stamp({ x: a.x + (b.x - a.x) * i / steps, y: a.y + (b.y - a.y) * i / steps }, r, erase);
+    }
+    function foggy(t) {
+      if (!ctx) return false;
+      var px = clamp(Math.round(t.x * PX), 0, canvas.width - 1), py = clamp(Math.round(t.y * PX), 0, canvas.height - 1);
+      return ctx.getImageData(px, py, 1, 1).data[3] > 128;
+    }
+    function label(t) {
+      var st = [];
+      if (t.el.classList.contains('is-fogged')) st.push('in the fog');
+      if (t.hidden) st.push('hidden from players');
+      if (t.locked) st.push('locked');
+      return t.name + ', token' + (st.length ? ', ' + st.join(', ') : '') + '. Drag it, use the arrow keys to move it one square, or press Enter for its options.';
+    }
+    function refresh() {
+      frame = 0;
+      tokens.forEach(function (t) { t.el.classList.toggle('is-fogged', foggy(t)); t.el.setAttribute('aria-label', label(t)); });
+    }
+    function later() { if (!frame) frame = window.requestAnimationFrame(refresh); }
+    function paintFog() {
+      if (!ctx) return;
+      var seed = 20261129;
+      function rand() { seed |= 0; seed = seed + 0x6D2B79F5 | 0; var t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.fillStyle = 'rgb(205,209,215)';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      for (var i = 0; i < 80; i++) {                        // a little smoke: soft lighter and darker patches, the same every time
+        var x = rand() * canvas.width, y = rand() * canvas.height, r = 14 + rand() * 40, light = rand() > 0.45, a = 0.14 + rand() * 0.16;
+        var g = ctx.createRadialGradient(x, y, 0, x, y, r);
+        var c = light ? '255,255,255' : '140,150,166';
+        g.addColorStop(0, 'rgba(' + c + ',' + a.toFixed(3) + ')'); g.addColorStop(1, 'rgba(' + c + ',0)');
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+      }
+      [[13, 3.6, 8.4], [9.2, 4.2, 5.2], [16.8, 6.4, 6], [7.2, 1.8, 4.2], [19.4, 2.2, 5]].forEach(function (c) { stamp({ x: c[0], y: c[1] }, c[2], true); });
+    }
+
+    // ---- the measure ----
+    function showLine(el, a, b) {
+      el.setAttribute('x1', a.x); el.setAttribute('y1', a.y); el.setAttribute('x2', b.x); el.setAttribute('y2', b.y);
+      el.classList.add('is-on');
+    }
+    function hideMeasure() {
+      if (ruler) ruler.classList.remove('is-on');
+      if (trail) trail.classList.remove('is-on');
+      if (bubble) bubble.hidden = true;
+      if (ghost) ghost.hidden = true;
+    }
+    function tag(a, b, text) {
+      if (!bubble) return;
+      bubble.hidden = false; bubble.textContent = text;
+      at(bubble, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+    }
+
+    // ---- the token menu: a few options, near the token ----
+    function itemText(item, text) { var s = $$('span', item)[0]; if (s) s.textContent = text; }
+    function closeMenu(back) {
+      if (!menu || menu.hidden) return;
+      menu.hidden = true;
+      var t = menuTok; menuTok = null;
+      if (back && t) t.el.focus();
+    }
+    function openMenu(t, byKey) {
+      if (!menu) return;
+      quiet();
+      menuTok = t;
+      if (menuTitle) menuTitle.textContent = t.name;
+      menuItems.forEach(function (it) {
+        var act = it.getAttribute('data-act'), on = act === 'range' ? rangeTok === t : act === 'hide' ? t.hidden : t.locked;
+        it.setAttribute('aria-checked', on ? 'true' : 'false');
+        itemText(it, act === 'range' ? (on ? 'Hide the range' : 'Show 30 ft range') : act === 'hide' ? (on ? 'Show to players' : 'Hide from players') : (on ? 'Unlock' : 'Lock in place'));
+      });
+      menu.hidden = false;
+      var r = stage.getBoundingClientRect(), w = menu.offsetWidth, h = menu.offsetHeight;
+      var px = t.x / CW * r.width, py = t.y / CH * r.height, above = py - h - 28 > 6;
+      menu.style.left = clamp(px - w / 2, 8, Math.max(8, r.width - w - 8)).toFixed(1) + 'px';
+      menu.style.top = (above ? py - h - 26 : Math.min(py + 26, r.height - h - 8)).toFixed(1) + 'px';
+      if (byKey && menuItems[0]) menuItems[0].focus();
+    }
+    menuItems.forEach(function (it, i) {
+      it.addEventListener('click', function () {
+        var t = menuTok, act = it.getAttribute('data-act');
+        if (!t) return;
+        if (act === 'range') {
+          rangeTok = rangeTok === t ? null : t;
+          if (range) { range.hidden = !rangeTok; if (rangeTok) at(range, t); }
+          say(rangeTok ? t.name + ' can move 30 ft: ' + SPEED + ' squares.' : 'The range is hidden.');
+        } else if (act === 'hide') {
+          t.hidden = !t.hidden;
+          t.el.classList.toggle('is-dmonly', t.hidden);
+          say(t.hidden ? t.name + ' is hidden from players.' : t.name + ' is shown to players.');
+        } else {
+          t.locked = !t.locked;
+          t.el.classList.toggle('is-locked', t.locked);
+          say(t.locked ? t.name + ' is locked in place.' : t.name + ' is unlocked.');
+        }
+        t.el.setAttribute('aria-label', label(t));
+        closeMenu(true);
+      });
+      it.addEventListener('keydown', function (e) {
+        var j = -1;
+        if (e.key === 'ArrowDown') j = (i + 1) % menuItems.length;
+        else if (e.key === 'ArrowUp') j = (i - 1 + menuItems.length) % menuItems.length;
+        else if (e.key === 'Home') j = 0;
+        else if (e.key === 'End') j = menuItems.length - 1;
+        else if (e.key === 'Tab') { closeMenu(); return; }
+        if (j >= 0) { e.preventDefault(); menuItems[j].focus(); }
+      });
+    });
+    document.addEventListener('pointerdown', function (e) {
+      if (!menu || menu.hidden) return;
+      if (menu.contains(e.target) || (menuTok && menuTok.el.contains(e.target))) return;
+      closeMenu();
+    }, true);
+
+    // ---- tools and the player's view ----
+    function setTool(name, focus) {
+      tool = name;
+      root.setAttribute('data-tool', name);
+      tools.forEach(function (t) { var on = t.getAttribute('data-tool') === name; t.setAttribute('aria-checked', on ? 'true' : 'false'); t.tabIndex = on ? 0 : -1; if (on && focus) t.focus(); });
+      if (name !== 'measure') hideMeasure();
+      if (brush && name !== 'reveal' && name !== 'cover') brush.hidden = true;
+      closeMenu();
+      say(idle[name]);
+      quiet();
+    }
+    tools.forEach(function (t) { t.addEventListener('click', function () { setTool(t.getAttribute('data-tool')); }); });
+    roving(tools, function (t, focus) { setTool(t.getAttribute('data-tool'), focus); });
+    if (viewBtn) viewBtn.addEventListener('click', function () {
+      var on = viewBtn.getAttribute('aria-pressed') !== 'true';
+      viewBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      root.setAttribute('data-view', on ? 'player' : 'dm');
+      closeMenu();
+      say(on ? 'A player\u2019s view: what is in the fog, or hidden, disappears.' : 'The DM\u2019s view: you see through the fog.');
+      quiet();
+    });
+
+    // ---- tokens ----
+    function moveTo(t, p) { t.x = p.x; t.y = p.y; at(t.el, p); if (rangeTok === t && range) at(range, p); }
+    tokens.forEach(function (t) {
+      var el = t.el;
+      el.addEventListener('pointerdown', function (e) {
+        if (tool !== 'move' || (e.button && e.button !== 0)) return;
+        e.preventDefault();
+        quiet();
+        if (t.locked) return;
+        closeMenu();
+        var p = cells(e);
+        drag = { kind: 'token', id: e.pointerId, t: t, from: { x: t.x, y: t.y }, dx: t.x - p.x, dy: t.y - p.y, sx: e.clientX, sy: e.clientY, moved: false };
+        try { el.setPointerCapture(e.pointerId); } catch (err) { /* a pointer that is already gone */ }
+      });
+      el.addEventListener('pointermove', function (e) {
+        if (!drag || drag.kind !== 'token' || drag.t !== t || drag.id !== e.pointerId) return;
+        if (!drag.moved) {
+          if (Math.abs(e.clientX - drag.sx) + Math.abs(e.clientY - drag.sy) < 5) return;           // a click is not a drag
+          drag.moved = true;
+          el.classList.add('is-drag');
+        }
+        var p = cells(e), free = { x: clamp(p.x + drag.dx, 0.5, CW - 0.5), y: clamp(p.y + drag.dy, 0.5, CH - 0.5) };
+        at(el, free);
+        if (rangeTok === t && range) at(range, free);
+        var to = centre(free);
+        if (ghost) { ghost.hidden = false; at(ghost, to); }
+        var m = reads(drag.from, to);
+        if (m.len > 0.05) { if (trail) showLine(trail, drag.from, to); tag(drag.from, to, m.text); }
+        else { if (trail) trail.classList.remove('is-on'); if (bubble) bubble.hidden = true; }
+      });
+      function drop(e) {
+        if (!drag || drag.kind !== 'token' || drag.t !== t || drag.id !== e.pointerId) return;
+        var d = drag;
+        drag = null;
+        try { el.releasePointerCapture(e.pointerId); } catch (err) { /* already released */ }
+        if (!d.moved) return;                                  // a click: the click handler opens the menu
+        suppress = true;
+        window.setTimeout(function () { suppress = false; }, 0);
+        var p = cells(e), to = centre({ x: clamp(p.x + d.dx, 0.5, CW - 0.5), y: clamp(p.y + d.dy, 0.5, CH - 0.5) }), m = reads(d.from, to);
+        el.classList.remove('is-drag');
+        moveTo(t, to);
+        hideMeasure();
+        say(m.len > 0.05 ? t.name + ' moved ' + m.text + '.' : idle.move);
+        later();
+      }
+      el.addEventListener('pointerup', drop);
+      el.addEventListener('pointercancel', drop);
+      el.addEventListener('click', function (e) {
+        if (suppress) { suppress = false; return; }
+        if (menuTok === t && !menu.hidden) closeMenu(); else openMenu(t, e.detail === 0);
+      });
+      el.addEventListener('keydown', function (e) {
+        var d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+        if (!d) return;
+        e.preventDefault();
+        quiet();
+        closeMenu();
+        if (t.locked) { say(t.name + ' is locked in place.'); return; }
+        var to = { x: clamp(Math.floor(t.x) + 0.5 + d[0], 0.5, CW - 0.5), y: clamp(Math.floor(t.y) + 0.5 + d[1], 0.5, CH - 0.5) };
+        if (to.x === t.x && to.y === t.y) { say(t.name + ' is at the edge of the map.'); return; }
+        moveTo(t, to);
+        say(t.name + ' moved 1 square \u00b7 ' + FEET + ' ft.');
+        later();
+      });
+    });
+
+    // ---- the map itself: measure, reveal, cover ----
+    stage.addEventListener('pointerdown', function (e) {
+      if (tool === 'move' || (e.button && e.button !== 0)) return;
+      e.preventDefault();
+      quiet();
+      var p = cells(e);
+      try { stage.setPointerCapture(e.pointerId); } catch (err) { /* a pointer that is already gone */ }
+      if (tool === 'measure') {
+        var a = centre(p);
+        drag = { kind: 'measure', id: e.pointerId, a: a };
+        hideMeasure();
+        if (ruler) showLine(ruler, a, a);
+      } else if (ctx) {
+        drag = { kind: tool, id: e.pointerId, last: p };
+        stamp(p, 2.2, tool === 'reveal');
+        later();
+      }
+    });
+    stage.addEventListener('pointermove', function (e) {
+      var p = cells(e);
+      if (brush && (tool === 'reveal' || tool === 'cover')) { brush.hidden = false; at(brush, p); }
+      if (!drag || drag.id !== e.pointerId) return;
+      if (drag.kind === 'measure') {
+        var b = centre(p), m = reads(drag.a, b);
+        if (ruler) showLine(ruler, drag.a, b);
+        if (m.len > 0.05) { tag(drag.a, b, m.text); say(m.text); }
+      } else if (drag.kind === 'reveal' || drag.kind === 'cover') {
+        line(drag.last, p, 2.2, drag.kind === 'reveal');
+        drag.last = p;
+        later();
+      }
+    });
+    function lift(e) {
+      if (!drag || drag.kind === 'token' || drag.id !== e.pointerId) return;
+      if (drag.kind === 'reveal') say('Fog revealed. Switch to the player\u2019s view to see what they see.');
+      if (drag.kind === 'cover') say('Fog covers the map again.');
+      drag = null;
+      later();
+    }
+    stage.addEventListener('pointerup', lift);
+    stage.addEventListener('pointercancel', lift);
+    stage.addEventListener('pointerleave', function () { if (brush && !drag) brush.hidden = true; });
+    root.addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape') return;
+      if (menu && !menu.hidden) { closeMenu(true); return; }
+      hideMeasure(); say(idle[tool]);
+    });
+
+    paintFog();
+    refresh();
   };
 
   $$('[data-lp]').forEach(function (root) {

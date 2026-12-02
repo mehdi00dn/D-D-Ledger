@@ -68,6 +68,16 @@
   {'id': 'thalric', 'name': 'Thalric Stonefist', 'side': 'Party', 'img': 'thalric-stonefist', 'init': 10, 'ac': 18, 'hp': 8, 'max': 11, 'conds': []},
   {'id': 'gminion', 'name': 'Goblin Minion', 'side': 'Goblins', 'img': 'goblin-minion', 'init': 8, 'ac': 12, 'hp': 7, 'max': 7, 'conds': []},
 ] %}
+{#- DL-189: section 04. The tutorial campaign's own map ("Goblin Attack": a goblin camp, 22 by 11 squares of 5 ft here, cut from the 68px grid it is set up with) and its tokens.
+    The four players and the first goblin are where the tutorial puts them; the Warrior is placed for the demo. Positions are in squares (the centre of a square is .5). Demo data only. -#}
+{% set mapkit = [
+  {'id': 'kael', 'name': 'Kael Thorne', 'side': 'party', 'img': 'kael-thorne', 'x': 13.5, 'y': 3.5},
+  {'id': 'sera', 'name': 'Sera Veyl', 'side': 'party', 'img': 'sera-veyl', 'x': 12.5, 'y': 0.5},
+  {'id': 'thalric', 'name': 'Thalric Stonefist', 'side': 'party', 'img': 'thalric-stonefist', 'x': 9.5, 'y': 4.5},
+  {'id': 'nyx', 'name': 'Nyx', 'side': 'party', 'img': 'nyx', 'x': 11.5, 'y': 3.5},
+  {'id': 'gminion', 'name': 'Goblin Minion', 'side': 'goblins', 'img': 'goblin-minion', 'x': 2.5, 'y': 9.5},
+  {'id': 'gwarrior', 'name': 'Goblin Warrior', 'side': 'goblins', 'img': 'goblin-warrior', 'x': 5.5, 'y': 8.5},
+] %}
 {% set condition_names = ['Prone', 'Poisoned', 'Frightened', 'Stunned'] %}
 {% set abil_names = [('STR', 'Strength'), ('DEX', 'Dexterity'), ('CON', 'Constitution'), ('INT', 'Intelligence'), ('WIS', 'Wisdom'), ('CHA', 'Charisma')] %}
 {#- a class icon from the same sprite the app uses -#}
@@ -87,6 +97,7 @@
 <svg class="lp-die" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2.2l8.6 4.9v9.8L12 21.8l-8.6-4.9V7.1z"/><path class="lp-die-line" d="M12 2.2l8.6 14.7H3.4zM3.4 7.1L12 21.8l8.6-14.7M3.4 16.9h17.2"/></svg>
 {%- endmacro %}
 {% from "_landing_battle_icons.html" import bico, bico_store %}
+{% from "_icons.html" import icon %}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -105,6 +116,7 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/landing.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/landing-previews.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/landing-battle.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/landing-map.css') }}">
 <script nonce="{{ csp_nonce() }}">document.documentElement.classList.add('js');</script>
 </head>
 <body>
@@ -406,7 +418,56 @@
       </div>
       <p class="lede">Bring locations and encounters to the table with interactive maps. Place tokens, mark important areas, measure distances, and reveal the world as your players explore.</p>
     </div>
-    <figure class="shot shot--wide shot--empty" data-slot="IMG-06" aria-hidden="true"></figure>{#- IMG-06: map editor with grid, tokens and fog of war -#}
+    {#- IMG-06: the map editor in miniature: the tutorial's map with its grid, tokens you can drag (they snap to the squares), a ruler that reads in squares and feet, and fog of war you can reveal or cover.
+        The DM sees through the fog; switch to the player's view and what is in the fog disappears.  The tools and the icons are the map editor's own. -#}
+    <figure class="shot shot--wide lp lp-map-frame" data-slot="IMG-06" data-lp="map" data-tool="move" data-view="dm" role="group" aria-label="Map preview. Drag a token, measure a distance, reveal or cover the fog, and switch between the DM's and a player's view.">
+      <div class="lp-mapui">
+        <header class="lp-mapbar lp-rise lp-rise-1">
+          <div class="lp-tools" role="radiogroup" aria-label="Tool">
+            <button type="button" class="lp-tool" role="radio" aria-checked="true" tabindex="0" data-tool="move" data-tip="Move" aria-label="Move tokens">{{ icon('cursor') }}</button>
+            <button type="button" class="lp-tool" role="radio" aria-checked="false" tabindex="-1" data-tool="measure" data-tip="Measure" aria-label="Measure a distance">{{ icon('ruler') }}</button>
+            <span class="lp-sep" aria-hidden="true"></span>
+            <button type="button" class="lp-tool" role="radio" aria-checked="false" tabindex="-1" data-tool="reveal" data-tip="Reveal fog" aria-label="Reveal fog">{{ icon('cloud-minus') }}</button>
+            <button type="button" class="lp-tool" role="radio" aria-checked="false" tabindex="-1" data-tool="cover" data-tip="Cover fog" aria-label="Cover fog">{{ icon('cloud-plus') }}</button>
+          </div>
+          <span class="lp-sep" aria-hidden="true"></span>
+          <button type="button" class="lp-tool lp-viewbtn" aria-pressed="false" data-view-toggle data-tip="Player view" aria-label="Player view: see what the players see">{{ icon('user') }}</button>
+        </header>
+        <div class="lp-stagewrap lp-rise lp-rise-2">
+          <div class="lp-stage" data-stage>
+            <img class="lp-mapimg" src="{{ url_for('static', filename='assets/landing/goblin-camp-map.webp') }}" alt="" width="1300" height="650" loading="lazy" decoding="async">
+            <div class="lp-grid" aria-hidden="true"></div>
+            <div class="lp-fog-static" aria-hidden="true"></div>
+            <canvas class="lp-fog" width="352" height="176" aria-hidden="true"></canvas>
+            <svg class="lp-measure" viewBox="0 0 22 11" preserveAspectRatio="none" aria-hidden="true" focusable="false"><line class="lp-trail" x1="0" y1="0" x2="0" y2="0"/><line class="lp-ruler" x1="0" y1="0" x2="0" y2="0"/></svg>
+            <div class="lp-ghost" hidden></div>
+            <span class="lp-bubble" hidden></span>
+            <div class="lp-tokens">
+              {%- for t in mapkit %}
+              <button type="button" class="lp-tok lp-tok--{{ t.id }} lp-tok--{{ t.side }}" data-name="{{ t.name }}" data-x="{{ t.x }}" data-y="{{ t.y }}" aria-label="{{ t.name }}, token. Drag it, or use the arrow keys to move it one square.">
+                <img src="{{ url_for('static', filename='assets/landing/' ~ t.img ~ '.webp') }}" alt="" width="144" height="144" loading="lazy" decoding="async">
+                <span class="lp-tok-name" aria-hidden="true">{{ t.name }}</span>
+                <span class="lp-tok-hid" aria-hidden="true">{{ icon('eye-off') }}</span><span class="lp-tok-lock" aria-hidden="true">{{ icon('lock') }}</span>
+              </button>
+              {%- endfor %}
+            </div>
+            <div class="lp-range" hidden aria-hidden="true"></div>
+            <div class="lp-brush" hidden aria-hidden="true"></div>
+            <div class="lp-menu" role="menu" aria-label="Token options" hidden>
+              <p class="lp-menu-title" data-menu-title></p>
+              <button type="button" class="lp-menu-item" role="menuitemcheckbox" aria-checked="false" data-act="range">{{ icon('ruler') }}<span>Show 30 ft range</span></button>
+              <button type="button" class="lp-menu-item" role="menuitemcheckbox" aria-checked="false" data-act="hide">{{ icon('eye-off') }}<span>Hide from players</span></button>
+              <button type="button" class="lp-menu-item" role="menuitemcheckbox" aria-checked="false" data-act="lock">{{ icon('lock') }}<span>Lock in place</span></button>
+            </div>
+            <p class="lp-hint" data-hint>Drag a token, or click one for its options.</p>
+          </div>
+        </div>
+        <footer class="lp-mapfoot lp-rise lp-rise-3">
+          <p class="lp-readout" aria-live="polite" data-readout>{{ icon('ruler') }}<span data-readout-text>Pick Measure, then drag across the map.</span></p>
+          <p class="lp-mapmeta"><b>Goblin Attack</b><span>5 ft per square</span><span class="lp-credit">Map art: Rune Foundry, with assets by 2-Minute Tabletop</span></p>
+        </footer>
+      </div>
+    </figure>
     <ul class="points points--cols">
       <li>Use maps as a shared space for exploration and encounters.</li>
       <li>Place and manage tokens.</li>
