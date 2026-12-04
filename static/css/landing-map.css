@@ -9,7 +9,7 @@
 .lp-tool .icon { inline-size: 20px; block-size: 20px; }
 
 /* ---- the tool bar: a few icon buttons, centred; what each one is shows on hover and focus, and the line under the map says what is active ---- */
-.lp-mapbar { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 11px 12px; background: rgba(255, 255, 255, 0.04); border-block-end: 1px solid rgba(237, 228, 207, 0.1); }
+.lp-mapbar { position: relative; z-index: 6; display: flex; align-items: center; justify-content: center; gap: 10px; padding: 11px 12px; background: rgba(255, 255, 255, 0.04); border-block-end: 1px solid rgba(237, 228, 207, 0.1); }
 .lp-tools { display: inline-flex; align-items: center; gap: 4px; padding: 3px; border-radius: 14px; background: rgba(0, 0, 0, 0.28); box-shadow: inset 0 0 0 1px rgba(237, 228, 207, 0.08); }
 .lp-sep { align-self: stretch; inline-size: 1px; margin-block: 6px; background: rgba(237, 228, 207, 0.16); }
 .lp-tools .lp-sep { margin-inline: 3px; }
@@ -18,6 +18,7 @@
 .lp-tool[aria-checked="true"], .lp-viewbtn[aria-pressed="true"] { background: rgba(210, 181, 116, 0.2); box-shadow: inset 0 0 0 1px var(--oak-brass-300); color: var(--oak-brass-300); }
 .lp-tool::after { content: attr(data-tip); position: absolute; inset-block-start: calc(100% + 8px); inset-inline-start: 50%; z-index: 9; transform: translateX(-50%); padding: 4px 9px; border-radius: 7px; background: #0d100c; box-shadow: inset 0 0 0 1px rgba(237, 228, 207, 0.2); font: 600 11.5px/1.2 var(--font-body); color: var(--oak-parchment-50); white-space: nowrap; opacity: 0; visibility: hidden; pointer-events: none; }
 .lp-tool:focus-visible::after { opacity: 1; visibility: visible; }
+.lp-tool[aria-expanded="true"]::after { display: none; }                       /* the choices under it say enough */
 @media (hover: hover) {
   .lp-tool:hover::after { opacity: 1; visibility: visible; }
   .lp-tool[aria-checked="false"]:not(.lp-viewbtn):hover, .lp-viewbtn[aria-pressed="false"]:hover { background: rgba(237, 228, 207, 0.1); color: var(--oak-parchment-50); }
@@ -30,8 +31,34 @@
 .lp-grid { position: absolute; inset: 0; pointer-events: none; opacity: 1;
   background-image: linear-gradient(to right, rgba(12, 14, 10, 0.4) 1px, transparent 1px), linear-gradient(to bottom, rgba(12, 14, 10, 0.4) 1px, transparent 1px);
   background-size: 4.54545% 9.09091%; }
-.lp-map-frame[data-tool="measure"] .lp-stage, .lp-map-frame[data-tool="reveal"] .lp-stage, .lp-map-frame[data-tool="cover"] .lp-stage { touch-action: none; cursor: crosshair; }
+.lp-map-frame[data-tool="measure"] .lp-stage, .lp-map-frame[data-tool="shape"] .lp-stage, .lp-map-frame[data-tool="reveal"] .lp-stage, .lp-map-frame[data-tool="cover"] .lp-stage { touch-action: none; cursor: crosshair; }
 .lp-map-frame:not([data-tool="move"]) .lp-tok { pointer-events: none; }          /* with another tool in hand the tokens do not catch the pointer (the keys still move them) */
+
+/* shapes: what a DM draws on the map, in the editor's own colours (a quarter of fill and a clear edge); they sit under the fog, so the fog hides them from a player too */
+.lp-shapes { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; pointer-events: none; }
+.lp-shapes .lp-s { fill-opacity: 0.25; stroke-width: 2.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.lp-shapes .lp-s--free { fill: none; stroke-width: 3.5; stroke-linecap: round; }
+.lp-shapes .lp-s.is-new { stroke-dasharray: 6 4; fill-opacity: 0.18; }
+.lp-shapes .lp-s--free.is-new { stroke-dasharray: none; }
+
+/* the colour choice that opens under the tool bar while the shape tool is in hand */
+.lp-colors { position: absolute; inset-block-start: calc(100% + 6px); z-index: 7; display: flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: 8px 12px; max-inline-size: calc(100% - 12px); padding: 8px 12px; border-radius: 14px; background: rgba(18, 22, 17, 0.97); box-shadow: 0 16px 30px -10px rgba(0, 0, 0, 0.8), inset 0 0 0 1px rgba(237, 228, 207, 0.18); }
+.lp-colors[hidden] { display: none; }
+.lp-colors::before { content: ''; position: absolute; inset-block-start: -5px; inset-inline-start: var(--arrow, 50%); inline-size: 10px; block-size: 10px; transform: translateX(-50%) rotate(45deg); background: rgba(18, 22, 17, 0.97); box-shadow: -1px -1px 0 rgba(237, 228, 207, 0.18); }
+.lp-kinds, .lp-swatches { display: flex; align-items: center; gap: 6px; }
+.lp-swatches { gap: 8px; }
+.lp-colors .lp-sep { align-self: stretch; margin-block: 2px; }
+.lp-kind { display: grid; place-items: center; inline-size: 38px; block-size: 38px; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--oak-parchment-200); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.lp-kind .icon { inline-size: 20px; block-size: 20px; }
+.lp-kind[aria-checked="true"] { background: rgba(210, 181, 116, 0.2); box-shadow: inset 0 0 0 1px var(--oak-brass-300); color: var(--oak-brass-300); }
+.lp-kind:focus-visible { outline: 2px solid var(--oak-brass-300); outline-offset: 2px; }
+@media (hover: hover) { .lp-kind[aria-checked="false"]:hover { background: rgba(237, 228, 207, 0.1); color: var(--oak-parchment-50); } }
+.lp-sw { inline-size: 28px; block-size: 28px; padding: 0; border: 2px solid rgba(255, 255, 255, 0.28); border-radius: 50%; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.lp-sw[aria-checked="true"] { border-color: #fff; box-shadow: 0 0 0 2px var(--oak-charcoal-700), 0 0 0 4px var(--oak-brass-300); }
+.lp-sw:focus-visible { outline: 2px solid var(--oak-brass-300); outline-offset: 3px; }
+.lp-sw--gold { background: #c9a24b; } .lp-sw--red { background: #e63946; } .lp-sw--green { background: #5f9174; } .lp-sw--blue { background: #4d7ea8; }
+.lp-sw--purple { background: #8e6bb0; } .lp-sw--brown { background: #8a5a34; } .lp-sw--white { background: #f2f2f2; } .lp-sw--black { background: #1a1a1a; }
+@media (hover: hover) { .lp-sw[aria-checked="false"]:hover { border-color: rgba(255, 255, 255, 0.85); } }
 
 /* fog: the editor's own colour (rgb(205, 209, 215)); the DM still sees the map through it, a player does not */
 .lp-fog, .lp-fog-static { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; pointer-events: none; }
@@ -68,7 +95,7 @@ html:not(.js) .lp-fog-static { display: block; }
 .lp-tok-lock .icon { inline-size: 11px; block-size: 11px; }
 .lp-tok.is-locked .lp-tok-lock { display: grid; }
 .lp-tok.is-locked { cursor: not-allowed; }
-.lp-map-frame[data-view="dm"] .lp-tok.is-fogged .lp-tok-hid, .lp-map-frame[data-view="dm"] .lp-tok.is-dmonly .lp-tok-hid { display: grid; }          /* the DM sees what the players do not, and a mark on it */
+.lp-map-frame[data-view="dm"] .lp-tok.is-dmonly .lp-tok-hid { display: grid; }          /* the mark is for a token the DM has hidden; one that is only in the fog is dimmed, not marked */
 .lp-map-frame[data-view="player"] .lp-tok.is-fogged, .lp-map-frame[data-view="player"] .lp-tok.is-dmonly { opacity: 0; pointer-events: none; }
 .lp-tok.is-fogged:not(.is-drag) img { opacity: 0.8; }
 
@@ -99,7 +126,10 @@ html:not(.js) .lp-fog-static { display: block; }
   .lp-tool { transition: background-color 160ms ease, box-shadow 160ms ease, color 160ms ease, transform 160ms var(--lp-ease); }
   .lp-tool:active { transform: scale(0.94); }
   .lp-tool::after { transition: opacity 140ms ease, visibility 140ms; }
-  .lp-menu:not([hidden]) { animation: lp-menu 160ms var(--lp-ease); }
+  .lp-menu:not([hidden]), .lp-colors:not([hidden]) { animation: lp-menu 160ms var(--lp-ease); }
+  .lp-sw { transition: box-shadow 160ms ease, border-color 160ms ease, transform 160ms var(--lp-ease); }
+  .lp-sw:active, .lp-kind:active { transform: scale(0.92); }
+  .lp-kind { transition: background-color 160ms ease, box-shadow 160ms ease, color 160ms ease, transform 160ms var(--lp-ease); }
   .lp-range { animation: lp-menu 200ms var(--lp-ease); }
   @keyframes lp-menu { from { opacity: 0; } to { opacity: 1; } }
   .lp-fog { transition: opacity 280ms ease; }
@@ -116,6 +146,8 @@ html:not(.js) .lp-fog-static { display: block; }
   .lp-stage { min-inline-size: 560px; }                      /* the map keeps its size and the frame scrolls sideways, so the squares stay big enough to drag on */
   .lp-mapmeta b, .lp-mapmeta span:not(.lp-credit) { display: none; }           /* the credit for the map stays */
   .lp-tool { inline-size: 44px; block-size: 44px; }
+  .lp-sw { inline-size: 32px; block-size: 32px; }
+  .lp-kind { inline-size: 42px; block-size: 42px; }
 }
 
 /* the first position of each token (the squares of the tutorial's map; the centre of a square is .5) */

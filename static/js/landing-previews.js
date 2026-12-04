@@ -480,7 +480,8 @@
 
   // -- 04: the map.  The tutorial's map and grid (22 by 11 squares of 5 ft).  Move: drag a token (it follows the pointer and eases onto its square on release; the arrow keys move it one square);
   //    a click on a token opens a small menu: show its 30 ft range, hide it from players, lock it in place.  Measure: drag for a straight line read in squares and feet, to one decimal place, as the
-  //    editor does.  Reveal and Cover: paint the fog away or back.  The DM sees through the fog; in a player's view whatever is in it (or hidden) disappears.  The fog is a small canvas
+  //    editor does.  Shape: pick one of four (rectangle, circle, cone, free draw) and a colour (the editor's eight) and draw it; the box shapes and the cone's point sit on the corners of the squares,
+  //    and each says how big it is in squares and feet.  Reveal and Cover: paint the fog away or back.  The DM sees through the fog; in a player's view whatever is in it (or hidden) disappears.  The fog is a small canvas
   //    (16px a square) in the editor's own colour. --
   pieces.map = function (root) {
     var CW = 22, CH = 11, FEET = 5, PX = 16, SPEED = 6;
@@ -493,12 +494,16 @@
     var menu = $$('.lp-menu', root)[0], menuTitle = $$('[data-menu-title]', root)[0], menuItems = $$('.lp-menu-item', root);
     var hint = $$('[data-hint]', root)[0];
     var readout = $$('[data-readout-text]', root)[0];
+    var shapes = $$('.lp-shapes', root)[0], colors = $$('.lp-colors', root)[0], swatches = $$('.lp-sw', root), kinds = $$('.lp-kind', root);
     var tools = $$('.lp-tool[data-tool]', root);
+    var shapeBtn = tools.filter(function (t) { return t.getAttribute('data-tool') === 'shape'; })[0];
     var viewBtn = $$('[data-view-toggle]', root)[0];
     var tokens = $$('.lp-tok', root).map(function (el) { return { el: el, name: el.getAttribute('data-name'), x: parseFloat(el.getAttribute('data-x')), y: parseFloat(el.getAttribute('data-y')), hidden: false, locked: false }; });
-    var tool = 'move', drag = null, frame = 0, suppress = false, menuTok = null, rangeTok = null;
-    var idle = { move: 'Pick Measure, then drag across the map.', measure: 'Drag across the map to measure.', reveal: 'Drag over the fog to reveal what is under it.', cover: 'Drag to cover the map with fog again.' };
+    var tool = 'move', drag = null, frame = 0, suppress = false, menuTok = null, rangeTok = null, shapeColor = '#c9a24b', kind = 'rect', made = [];
+    var idle = { move: 'Pick Measure, then drag across the map.', measure: 'Drag across the map to measure.',  reveal: 'Drag over the fog to reveal what is under it.', cover: 'Drag to cover the map with fog again.' };
 
+    var draws = { rect: 'Rectangle: drag across the map to draw one.', circle: 'Circle: drag out from where it starts to set its size.', cone: 'Cone: press at its point and drag out for its reach and direction.', free: 'Free draw: drag across the map.' };
+    function shapeIdle() { return draws[kind] + ' Delete takes the last one away.'; }
     function say(msg) { if (readout) readout.textContent = msg; }
     function quiet() { if (hint) hint.classList.add('is-gone'); }
     function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
@@ -639,6 +644,39 @@
       closeMenu();
     }, true);
 
+    // ---- the colour choice, which opens under the tool bar while the shape tool is in hand ----
+    function closeColors() {
+      if (!colors || colors.hidden) return;
+      var inside = colors.contains(document.activeElement);
+      colors.hidden = true;
+      if (shapeBtn) { shapeBtn.setAttribute('aria-expanded', 'false'); if (inside) shapeBtn.focus(); }        // focus does not fall to the page when what held it goes away
+    }
+    function openColors() {
+      if (!colors || !shapeBtn) return;
+      colors.hidden = false;
+      shapeBtn.setAttribute('aria-expanded', 'true');
+      var mid = shapeBtn.offsetLeft + shapeBtn.offsetWidth / 2, bar = colors.offsetParent ? colors.offsetParent.clientWidth : 0;
+      var left = clamp(mid - colors.offsetWidth / 2, 6, Math.max(6, bar - colors.offsetWidth - 6));
+      colors.style.left = left.toFixed(1) + 'px';
+      colors.style.setProperty('--arrow', (mid - left).toFixed(1) + 'px');
+    }
+    function pickColor(sw, focus) {
+      shapeColor = sw.getAttribute('data-color');
+      swatches.forEach(function (s) { var on = s === sw; s.setAttribute('aria-checked', on ? 'true' : 'false'); s.tabIndex = on ? 0 : -1; });
+      say(sw.getAttribute('aria-label') + '. ' + shapeIdle());
+      if (focus) sw.focus();
+    }
+    function pickKind(k, focus) {
+      kind = k.getAttribute('data-kind');
+      kinds.forEach(function (x) { var on = x === k; x.setAttribute('aria-checked', on ? 'true' : 'false'); x.tabIndex = on ? 0 : -1; });
+      say(shapeIdle());
+      if (focus) k.focus();
+    }
+    kinds.forEach(function (k) { k.addEventListener('click', function () { pickKind(k); }); });
+    roving(kinds, pickKind);
+    swatches.forEach(function (s) { s.addEventListener('click', function () { pickColor(s); }); });
+    roving(swatches, pickColor);
+
     // ---- tools and the player's view ----
     function setTool(name, focus) {
       tool = name;
@@ -647,16 +685,24 @@
       if (name !== 'measure') hideMeasure();
       if (brush && name !== 'reveal' && name !== 'cover') brush.hidden = true;
       closeMenu();
-      say(idle[name]);
+      if (name === 'shape') openColors(); else closeColors();
+      say(name === 'shape' ? shapeIdle() : idle[name]);
       quiet();
     }
-    tools.forEach(function (t) { t.addEventListener('click', function () { setTool(t.getAttribute('data-tool')); }); });
+    tools.forEach(function (t) {
+      t.addEventListener('click', function () {
+        var name = t.getAttribute('data-tool');
+        if (name === 'shape' && tool === 'shape') { if (colors.hidden) openColors(); else closeColors(); return; }       // the shape tool again: the colours come and go
+        setTool(name);
+      });
+    });
     roving(tools, function (t, focus) { setTool(t.getAttribute('data-tool'), focus); });
     if (viewBtn) viewBtn.addEventListener('click', function () {
       var on = viewBtn.getAttribute('aria-pressed') !== 'true';
       viewBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
       root.setAttribute('data-view', on ? 'player' : 'dm');
       closeMenu();
+      closeColors();
       say(on ? 'A player\u2019s view: what is in the fog, or hidden, disappears.' : 'The DM\u2019s view: you see through the fog.');
       quiet();
     });
@@ -734,7 +780,10 @@
       quiet();
       var p = cells(e);
       try { stage.setPointerCapture(e.pointerId); } catch (err) { /* a pointer that is already gone */ }
-      if (tool === 'measure') {
+      if (tool === 'shape' && shapes) {
+        closeColors();
+        drag = startShape(p, e.pointerId);
+      } else if (tool === 'measure') {
         var a = centre(p);
         drag = { kind: 'measure', id: e.pointerId, a: a };
         hideMeasure();
@@ -749,7 +798,9 @@
       var p = cells(e);
       if (brush && (tool === 'reveal' || tool === 'cover')) { brush.hidden = false; at(brush, p); }
       if (!drag || drag.id !== e.pointerId) return;
-      if (drag.kind === 'measure') {
+      if (drag.kind === 'shape') {
+        growShape(drag, p);
+      } else if (drag.kind === 'measure') {
         var b = centre(p), m = reads(drag.a, b);
         if (ruler) showLine(ruler, drag.a, b);
         if (m.len > 0.05) { tag(drag.a, b, m.text); say(m.text); }
@@ -759,8 +810,65 @@
         later();
       }
     });
+    // ---- shapes: the editor's four, drawn the way it draws them (a box from corner to corner, an oval in a box, a 60 degree wedge from its point, a freehand line) ----
+    function ns(tag) { return document.createElementNS('http://www.w3.org/2000/svg', tag); }
+    function corner(p) { return { x: Math.round(p.x), y: Math.round(p.y) }; }        // the nearest corner of the squares
+    function n3(v) { return Math.round(v * 1000) / 1000; }
+    function squares(n) { return n + (n === 1 ? ' square' : ' squares'); }
+    function startShape(p, id) {
+      var k = kind, el = ns(k === 'rect' ? 'rect' : k === 'circle' ? 'ellipse' : k === 'cone' ? 'path' : 'polyline');
+      el.setAttribute('class', 'lp-s lp-s--' + k + ' is-new');
+      el.setAttribute('stroke', shapeColor);
+      el.setAttribute('fill', k === 'free' ? 'none' : shapeColor);
+      shapes.appendChild(el);
+      var d = { kind: 'shape', shape: k, id: id, el: el, s: k === 'free' ? p : (k === 'cone' ? corner(p) : corner(p)), pts: [p], w: 0, h: 0, side: 0, reach: 1 };
+      growShape(d, p);
+      return d;
+    }
+    function growShape(d, p) {
+      var s = d.s, el = d.el;
+      if (d.shape === 'rect') {
+        var q = corner(p);
+        d.w = Math.abs(q.x - s.x); d.h = Math.abs(q.y - s.y);
+        el.setAttribute('x', Math.min(s.x, q.x)); el.setAttribute('y', Math.min(s.y, q.y)); el.setAttribute('width', d.w); el.setAttribute('height', d.h);
+      } else if (d.shape === 'circle') {
+        var c = corner(p), dx = c.x - s.x, dy = c.y - s.y;
+        d.side = Math.max(Math.abs(dx), Math.abs(dy));
+        el.setAttribute('cx', s.x + (dx < 0 ? -d.side : d.side) / 2); el.setAttribute('cy', s.y + (dy < 0 ? -d.side : d.side) / 2);
+        el.setAttribute('rx', d.side / 2); el.setAttribute('ry', d.side / 2);
+      } else if (d.shape === 'cone') {
+        var ex = p.x - s.x, ey = p.y - s.y, a = Math.atan2(ey, ex), half = Math.PI / 6;
+        d.reach = Math.max(1, Math.round(Math.sqrt(ex * ex + ey * ey) * 2) / 2);        // in half squares, and never less than one
+        var x1 = n3(s.x + d.reach * Math.cos(a - half)), y1 = n3(s.y + d.reach * Math.sin(a - half)), x2 = n3(s.x + d.reach * Math.cos(a + half)), y2 = n3(s.y + d.reach * Math.sin(a + half));
+        el.setAttribute('d', 'M ' + s.x + ' ' + s.y + ' L ' + x1 + ' ' + y1 + ' A ' + d.reach + ' ' + d.reach + ' 0 0 1 ' + x2 + ' ' + y2 + ' Z');
+      } else {
+        var last = d.pts[d.pts.length - 1];
+        if ((p.x - last.x) * (p.x - last.x) + (p.y - last.y) * (p.y - last.y) > 0.0036) d.pts.push(p);
+        el.setAttribute('points', d.pts.map(function (q2) { return n3(q2.x) + ',' + n3(q2.y); }).join(' '));
+      }
+    }
+    function finishShape(d) {                                  // a bare click still makes something: a square, a one-square circle, a dot
+      var msg;
+      if (d.shape === 'rect') {
+        if (!d.w || !d.h) { d.w = 1; d.h = 1; d.el.setAttribute('x', clamp(Math.floor(d.s.x), 0, CW - 1)); d.el.setAttribute('y', clamp(Math.floor(d.s.y), 0, CH - 1)); d.el.setAttribute('width', 1); d.el.setAttribute('height', 1); }
+        msg = 'Rectangle: ' + d.w + ' \u00d7 ' + d.h + (d.w * d.h === 1 ? ' square' : ' squares') + ' \u00b7 ' + (d.w * FEET) + ' \u00d7 ' + (d.h * FEET) + ' ft.';
+      } else if (d.shape === 'circle') {
+        if (!d.side) { d.side = 1; d.el.setAttribute('cx', d.s.x + 0.5); d.el.setAttribute('cy', d.s.y + 0.5); d.el.setAttribute('rx', 0.5); d.el.setAttribute('ry', 0.5); }
+        msg = 'Circle: ' + squares(d.side) + ' across \u00b7 ' + (d.side * FEET) + ' ft.';
+      } else if (d.shape === 'cone') {
+        msg = 'Cone: ' + squares(d.reach) + ' long \u00b7 ' + (d.reach * FEET) + ' ft, 60\u00b0 wide.';
+      } else {
+        if (d.pts.length < 2) d.el.setAttribute('points', n3(d.pts[0].x) + ',' + n3(d.pts[0].y) + ' ' + n3(d.pts[0].x + 0.001) + ',' + n3(d.pts[0].y));
+        msg = 'Free draw: done.';
+      }
+      d.el.setAttribute('class', 'lp-s lp-s--' + d.shape);
+      made.push(d.el);
+      if (made.length > 10) { var old = made.shift(); if (old.parentNode) old.parentNode.removeChild(old); }
+      say(msg);
+    }
     function lift(e) {
       if (!drag || drag.kind === 'token' || drag.id !== e.pointerId) return;
+      if (drag.kind === 'shape') finishShape(drag);
       if (drag.kind === 'reveal') say('Fog revealed. Switch to the player\u2019s view to see what they see.');
       if (drag.kind === 'cover') say('Fog covers the map again.');
       drag = null;
@@ -770,8 +878,16 @@
     stage.addEventListener('pointercancel', lift);
     stage.addEventListener('pointerleave', function () { if (brush && !drag) brush.hidden = true; });
     root.addEventListener('keydown', function (e) {
+      if ((e.key === 'Delete' || e.key === 'Backspace') && tool === 'shape' && made.length) {
+        e.preventDefault();
+        var last = made.pop();
+        if (last.parentNode) last.parentNode.removeChild(last);
+        say('The last shape is gone.');
+        return;
+      }
       if (e.key !== 'Escape') return;
       if (menu && !menu.hidden) { closeMenu(true); return; }
+      if (colors && !colors.hidden) { closeColors(); if (shapeBtn) shapeBtn.focus(); return; }
       hideMeasure(); say(idle[tool]);
     });
 

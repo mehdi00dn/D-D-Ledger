@@ -78,6 +78,8 @@
   {'id': 'gminion', 'name': 'Goblin Minion', 'side': 'goblins', 'img': 'goblin-minion', 'x': 2.5, 'y': 9.5},
   {'id': 'gwarrior', 'name': 'Goblin Warrior', 'side': 'goblins', 'img': 'goblin-warrior', 'x': 5.5, 'y': 8.5},
 ] %}
+{#- the shape colours of the map editor (templates/map_editor.html), with names -#}
+{% set shape_colors = [('gold', 'Gold', '#c9a24b'), ('red', 'Red', '#e63946'), ('green', 'Green', '#5f9174'), ('blue', 'Blue', '#4d7ea8'), ('purple', 'Purple', '#8e6bb0'), ('brown', 'Brown', '#8a5a34'), ('white', 'White', '#f2f2f2'), ('black', 'Black', '#1a1a1a')] %}
 {% set condition_names = ['Prone', 'Poisoned', 'Frightened', 'Stunned'] %}
 {% set abil_names = [('STR', 'Strength'), ('DEX', 'Dexterity'), ('CON', 'Constitution'), ('INT', 'Intelligence'), ('WIS', 'Wisdom'), ('CHA', 'Charisma')] %}
 {#- a class icon from the same sprite the app uses -#}
@@ -426,17 +428,33 @@
           <div class="lp-tools" role="radiogroup" aria-label="Tool">
             <button type="button" class="lp-tool" role="radio" aria-checked="true" tabindex="0" data-tool="move" data-tip="Move" aria-label="Move tokens">{{ icon('cursor') }}</button>
             <button type="button" class="lp-tool" role="radio" aria-checked="false" tabindex="-1" data-tool="measure" data-tip="Measure" aria-label="Measure a distance">{{ icon('ruler') }}</button>
+            <button type="button" class="lp-tool" role="radio" aria-checked="false" tabindex="-1" data-tool="shape" data-tip="Draw a shape" aria-label="Draw a shape" aria-haspopup="true" aria-expanded="false">{{ icon('shapes-group') }}</button>
             <span class="lp-sep" aria-hidden="true"></span>
             <button type="button" class="lp-tool" role="radio" aria-checked="false" tabindex="-1" data-tool="reveal" data-tip="Reveal fog" aria-label="Reveal fog">{{ icon('cloud-minus') }}</button>
             <button type="button" class="lp-tool" role="radio" aria-checked="false" tabindex="-1" data-tool="cover" data-tip="Cover fog" aria-label="Cover fog">{{ icon('cloud-plus') }}</button>
           </div>
           <span class="lp-sep" aria-hidden="true"></span>
+          <div class="lp-colors" role="group" aria-label="Shape options" hidden>
+            <div class="lp-kinds" role="radiogroup" aria-label="Shape">
+              <button type="button" class="lp-kind" role="radio" aria-checked="true" tabindex="0" data-kind="rect" aria-label="Rectangle" title="Rectangle">{{ icon('rect-tool') }}</button>
+              <button type="button" class="lp-kind" role="radio" aria-checked="false" tabindex="-1" data-kind="circle" aria-label="Circle" title="Circle">{{ icon('oval-tool') }}</button>
+              <button type="button" class="lp-kind" role="radio" aria-checked="false" tabindex="-1" data-kind="cone" aria-label="Cone" title="Cone: drag out from its point">{{ icon('angle-tool') }}</button>
+              <button type="button" class="lp-kind" role="radio" aria-checked="false" tabindex="-1" data-kind="free" aria-label="Free draw" title="Free draw">{{ icon('pen-tool') }}</button>
+            </div>
+            <span class="lp-sep" aria-hidden="true"></span>
+            <div class="lp-swatches" role="radiogroup" aria-label="Shape colour">
+              {%- for c in shape_colors %}
+              <button type="button" class="lp-sw lp-sw--{{ c[0] }}" role="radio" aria-checked="{{ 'true' if loop.first else 'false' }}" tabindex="{{ 0 if loop.first else -1 }}" data-color="{{ c[2] }}" aria-label="{{ c[1] }}"></button>
+              {%- endfor %}
+            </div>
+          </div>
           <button type="button" class="lp-tool lp-viewbtn" aria-pressed="false" data-view-toggle data-tip="Player view" aria-label="Player view: see what the players see">{{ icon('user') }}</button>
         </header>
         <div class="lp-stagewrap lp-rise lp-rise-2">
           <div class="lp-stage" data-stage>
             <img class="lp-mapimg" src="{{ url_for('static', filename='assets/landing/goblin-camp-map.webp') }}" alt="" width="1300" height="650" loading="lazy" decoding="async">
             <div class="lp-grid" aria-hidden="true"></div>
+            <svg class="lp-shapes" viewBox="0 0 22 11" preserveAspectRatio="none" aria-hidden="true" focusable="false"></svg>
             <div class="lp-fog-static" aria-hidden="true"></div>
             <canvas class="lp-fog" width="352" height="176" aria-hidden="true"></canvas>
             <svg class="lp-measure" viewBox="0 0 22 11" preserveAspectRatio="none" aria-hidden="true" focusable="false"><line class="lp-trail" x1="0" y1="0" x2="0" y2="0"/><line class="lp-ruler" x1="0" y1="0" x2="0" y2="0"/></svg>
