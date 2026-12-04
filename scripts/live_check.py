@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end check of a RUNNING Campaign Ledger (local or deployed).
+"""End-to-end check of a RUNNING Oaken (local or deployed).
 
     pip install requests
     python scripts/live_check.py --base https://d-d-ledger.vercel.app
@@ -50,7 +50,7 @@ def check(name, ok, detail='', ms=None):
 class Player:
     def __init__(self, base, name):
         self.base, self.name, self.s, self.token = base.rstrip('/'), name, requests.Session(), ''
-        self.s.headers['User-Agent'] = 'ledger-live-check/1.0'
+        self.s.headers['User-Agent'] = 'oaken-live-check/1.0'
 
     def _grab_token(self, html):
         m = re.search(r'name="csrf-token" content="([^"]+)"', html) or re.search(r'name="csrf_token" value="([^"]+)"', html)
@@ -75,14 +75,15 @@ class Player:
 
     def register(self):
         self.get('/register')
-        r = self.form('/register', {'username': self.name, 'password': 'LiveCheck-pass-1', 'confirm': 'LiveCheck-pass-1'})
+        r = self.form('/register', {'username': self.name, 'email': self.name + '@example.com', 'password': 'LiveCheck-pass-1', 'confirm': 'LiveCheck-pass-1',
+                                    'accept_terms': '1', 'accept_cookies': '1'})
         self.get('/campaigns')                               # the session token rotates at login
         return r
 
 
 def cid_from(resp):
-    m = re.search(r'/campaigns/(\d+)/', resp.headers.get('Location', ''))
-    return int(m.group(1)) if m else None
+    m = re.search(r'/campaigns/([0-9a-f]{12}|\d+)/', resp.headers.get('Location', ''))      # a short code (DL-109) or an old number
+    return m.group(1) if m else None
 
 
 def main():
@@ -97,7 +98,7 @@ def main():
     campaigns = []
     mid = pid = None
 
-    print(f'\nCampaign Ledger live check  ->  {base}\n')
+    print(f'\nOaken live check  ->  {base}\n')
     print('Health')
     try:
         r, ms = a.timed(a.get, '/healthz')
@@ -122,6 +123,9 @@ def main():
     r, ms = a.timed(a.form, '/campaigns/new', {'name': 'Live Check'})
     cid = cid_from(r); campaigns.append((a, cid)); check('A creates a campaign', bool(cid), str(r.status_code), ms)
     if not cid:
+        if 'confirm-email' in r.headers.get('Location', ''):
+            print('    The site asks new accounts to confirm their email before creating a campaign (DL-165).\n'
+                  '    For this check, set EMAIL_CONFIRM_REQUIRED=0 on the site, run the check, then remove it again.')
         return 1
     r = a.form(f'/campaigns/{cid}/characters/new', {'name': 'Small Avatar Hero', 'max_hp': '30'},
                files={'avatar': ('a.png', png(120, 120), 'image/png')})
@@ -156,7 +160,8 @@ def main():
                 if put.status_code == 200:
                     r = a.form(f'/campaigns/{cid}/maps/new', {'name': 'Big Map', 'image__key': j['key']})
                     check('map created from the direct upload', r.status_code == 302, str(r.status_code))
-                    mid = int(re.search(r'/maps/(\d+)', r.headers.get('Location', '') or '/maps/0').group(1))
+                    mid = re.search(r'/maps/([0-9a-f]{12}|\d+)', r.headers.get('Location', '') or '/maps/0').group(1)
+                    mid = None if mid == '0' else mid
                     row = a.get(f'/campaigns/{cid}/api/maps/{mid}/sync').json() if mid else {}
                     check('big image was validated and shrunk for serving', bool(row))
             except requests.RequestException as exc:
@@ -165,10 +170,10 @@ def main():
 
     print('\nMap, battle, live sync')
     r = a.form(f'/campaigns/{cid}/maps/new', {'name': 'Blank', 'blank_width': '400', 'blank_height': '300'})
-    m = re.search(r'/maps/(\d+)', r.headers.get('Location', ''))
+    m = re.search(r'/maps/([0-9a-f]{12}|\d+)', r.headers.get('Location', ''))
     check('blank map created', bool(m), str(r.status_code))
     if m:
-        mid = int(m.group(1))
+        mid = m.group(1)
         d = a.json(f'/campaigns/{cid}/api/maps/{mid}/drawings', {'kind': 'rect', 'data': {}, 'cx': 10, 'cy': 10, 'w': 50, 'h': 40})
         check('drawing saved', d.status_code == 200, str(d.status_code))
         r, ms = a.timed(a.get, f'/campaigns/{cid}/api/maps/{mid}/sync')

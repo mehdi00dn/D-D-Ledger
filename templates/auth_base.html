@@ -1,0 +1,23 @@
+{#- DL-181: form pages (log in, sign up, confirm email, profile step, password reset).  On the shared public frame: a short note on the
+    painting (the page's `hero` line and an excerpt of a session log) beside a paper card in an oak frame.  The note is hidden on a phone,
+    where the card is the whole page.  Child templates fill `hero` and `card`. -#}
+{% extends "public_base.html" %}
+{% block stage %}
+<div class="pub-stage-inner pub-auth">
+  <div class="pub-intro auth-aside-body">
+    <p class="auth-hero">{% block hero %}{% endblock %}</p>
+    <ol class="auth-ledger" aria-label="A few lines from a session log">
+      <li><span class="auth-ledger-when">Round 1</span><span>Initiative rolled for six combatants.</span></li>
+      <li><span class="auth-ledger-when">Round 2</span><span>Mira takes 9 slashing damage and drops to 4 HP.</span></li>
+      <li><span class="auth-ledger-when">Round 3</span><span>Thorin is down. Death save: success.</span></li>
+      <li><span class="auth-ledger-when">Map</span><span>The bridge is 35 ft away. Two moves.</span></li>
+    </ol>
+  </div>
+  <div class="pub-card o-wood-frame">
+    <div class="auth-card o-paper">
+      {% block card %}{% endblock %}
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts_base %}<script src="{{ url_for('static', filename='js/auth.js') }}"></script>{% endblock %}

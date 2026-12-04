@@ -1,30 +1,76 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon, class_icon %}
 {% set active_page = 'characters' %}
-{% block title %}{{ character.name }} — Campaign Ledger{% endblock %}
+{% block title %}{{ character.name }} — Oaken{% endblock %}
 
 {% block content %}
+<a href="{{ url_for('characters_list') }}" class="back-link">{{ icon('arrow-left') }} Characters</a>
 <div class="page-header">
   <div>
     <h1 class="page-title">{{ character.name }}</h1>
-    <p class="page-sub">Lvl {{ character.level }} &middot; {{ 'NPC' if character.is_npc else 'PC' }}{% if factions %} &middot; {{ factions|map(attribute='name')|join(', ') }}{% endif %}</p>
+    <p class="page-sub">Lvl {{ character.level }} &middot; {{ ('NPC · Ally' if character.is_ally else 'NPC') if character.is_npc else 'PC' }}{% if factions %} &middot; {{ factions|map(attribute='name')|join(', ') }}{% endif %}</p>
   </div>
-  <div style="display:flex; gap:10px; flex-wrap:wrap;">
+  {% set can_export = g.is_dm or character.created_by == session.user_id or character.player_id == session.user_id %}
+  <div class="page-actions toolbar">
     {% if can_edit %}
     <a href="{{ url_for('character_edit', char_id=character.id) }}" class="btn btn-primary">{{ icon('pencil') }} Edit</a>
     {% endif %}
-    <a href="{{ url_for('characters_list') }}" class="btn btn-ghost">{{ icon('arrow-left') }} Back to list</a>
+    {% if can_archive and not library_link %}
+    <form method="POST" action="{{ url_for('library_save') }}">{{ csrf_field() }}
+      <input type="hidden" name="campaign_id" value="{{ g.campaign_id }}"><input type="hidden" name="character_id" value="{{ character.id }}">
+      <button type="submit" class="btn btn-ghost" title="Keep a copy of this character in Your characters, outside any campaign">{{ icon('archive') }} Save to your characters</button>
+    </form>
+    {% elif can_archive %}
+    <a href="{{ url_for('library_detail', char_id=library_link) }}" class="btn btn-ghost" title="A copy of this character is kept in Your characters">{{ icon('archive') }} In your characters</a>
+    {% endif %}
+    {% if not stats_hidden or can_export %}
+    <details class="menu">
+      <summary class="btn-icon" aria-haspopup="menu" aria-label="More actions" title="More actions">{{ icon('more') }}</summary>
+      <div class="menu-list" role="menu">
+        {% if not stats_hidden %}<button type="button" class="menu-item" role="menuitem" data-print>{{ icon('download') }} Print sheet</button>{% endif %}
+        {% if can_export %}<a href="{{ url_for('character_export', char_id=character.id) }}" class="menu-item" role="menuitem">{{ icon('upload') }} Export this character</a>{% endif %}
+      </div>
+    </details>
+    {% endif %}
   </div>
 </div>
+
+{% macro side_cards() %}
+  {% if purse is not none %}
+  <section class="cf-card o-paper cd-purse" aria-label="Purse">
+    <h2 class="cf-title">{{ icon('coins') }} Purse <span class="cf-count">{{ format_gold(coins_value(purse)) }}</span></h2>
+    <ul class="coin-row">
+      {% for c in treasury_coins %}<li class="coin coin-{{ c }}">{{ icon('coin') }}<b>{{ purse[c] }}</b><span>{{ c }}</span></li>{% endfor %}
+    </ul>
+    {% if recent_coins %}
+    <ul class="cd-purse-recent">
+      {% for e in recent_coins %}{% set d = {'cp': e.cp, 'sp': e.sp, 'ep': e.ep, 'gp': e.gp, 'pp': e.pp} %}
+      <li class="{{ 'is-in' if coins_value(d) > 0 else 'is-out' }}"><span>{{ e.note }}</span><b>{{ format_coins(d, signed=True) }}</b></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    <p class="cd-purse-links">
+      <a class="btn btn-ghost btn-sm" href="{{ url_for('treasury_view', who=character.id) }}#entries">{{ icon('history') }} History</a>
+      {% if can_edit %}<a class="btn btn-ghost btn-sm" href="{{ url_for('treasury_view', holder=character.id) }}">{{ icon('plus') }} Add or spend</a>{% endif %}
+      <a class="btn btn-ghost btn-sm" href="{{ url_for('treasury_view') }}">{{ icon('coins') }} Treasury</a>
+    </p>
+  </section>
+  {% endif %}
+
+  <section class="cf-card o-paper" aria-label="Notes">
+    <h2 class="cf-title">Notes</h2>
+    <div class="detail-notes">{% if notes_html %}{{ notes_html | safe }}{% else %}<em>No notes recorded.</em>{% endif %}</div>
+  </section>
+{% endmacro %}
 
 <div class="detail-layout{{ '' if stats_hidden else ' has-viewer' }}">
 <div class="cd-main">
 
-  <section class="cf-card cd-hero{{ ' has-class' if character.class_key and not stats_hidden else '' }}" aria-label="Character summary">
+  <section class="cf-card o-paper cd-hero{{ ' has-class' if character.class_key and not stats_hidden else '' }}" aria-label="Character summary">
     {% if character.class_key and not stats_hidden %}
     <div class="class-badge">{{ class_icon(character.class_key) }}</div>
     {% endif %}
-    <div class="avatar-frame cd-avatar">
+    <div class="avatar-frame cd-avatar"{% if character.avatar_path %} data-lightbox-src="{{ url_for('uploaded_file', filename=character.avatar_path) }}" role="button" tabindex="0" aria-label="View {{ character.name }}'s avatar larger"{% endif %}>
       {% if character.avatar_path %}
         <img src="{{ url_for('uploaded_file', filename=character.avatar_path) }}" alt="{{ character.name }} avatar">
       {% else %}
@@ -32,11 +78,11 @@
       {% endif %}
     </div>
     <div class="cd-hero-text">
-      <div class="dossier-name cd-name">{{ character.name }}</div>
       <div class="cd-chips">
         <span class="cd-chip">Lvl {{ character.level }}</span>
-        <span class="cd-chip cd-chip--{{ 'npc' if character.is_npc else 'pc' }}">{{ 'NPC' if character.is_npc else 'PC' }}</span>
-        {% for f in factions %}<span class="cd-chip cd-chip--faction"><span class="group-dot" style="background:{{ f.color }}"></span>{{ f.name }}</span>{% endfor %}
+        <span class="cd-chip cd-chip--{{ 'npc' if character.is_npc else 'pc' }}">{{ ('NPC · Ally' if character.is_ally else 'NPC') if character.is_npc else 'PC' }}</span>
+        {% if character.added_from %}<span class="cd-chip cd-chip--source">Added from {{ character.added_from }}</span>{% endif %}
+        {% for f in factions %}<span class="cd-chip cd-chip--faction"><span class="group-dot" data-bg="{{ f.color }}"></span>{{ f.name }}</span>{% endfor %}
         {% if not factions %}<span class="cd-chip cd-chip--faint">Ungrouped</span>{% endif %}
       </div>
       <div class="made-by">Made by {{ character.made_by or 'a former member' }}</div>
@@ -45,14 +91,14 @@
 
   {% if stats_hidden %}
   {# Placeholder digits only -- the real values are never sent to a Player. #}
-  <section class="cf-card" aria-label="Combat stats">
+  <section class="cf-card o-paper" aria-label="Combat stats">
     <h2 class="cf-title">Vitals</h2>
     <div class="cd-vitals stats-fogged" title="The DM hasn't revealed this creature's stats" aria-label="Stats hidden">
       <div class="cd-vital"><span class="cd-vital-label">{{ icon('heart') }} HP</span><span class="cd-vital-val" aria-hidden="true">00</span></div>
       <div class="cd-vital"><span class="cd-vital-label">{{ icon('shield') }} AC</span><span class="cd-vital-val" aria-hidden="true">00</span></div>
     </div>
   </section>
-  <section class="cf-card" aria-label="Abilities">
+  <section class="cf-card o-paper" aria-label="Abilities">
     <h2 class="cf-title">Abilities</h2>
     <div class="cd-abilities stats-fogged" title="The DM hasn't revealed this creature's stats" aria-label="Stats hidden">
       {% for lbl in ['STR','DEX','CON','INT','WIS','CHA'] %}
@@ -61,7 +107,7 @@
     </div>
   </section>
   {% else %}
-  <section class="cf-card" aria-label="Combat stats">
+  <section class="cf-card o-paper" aria-label="Combat stats">
     <h2 class="cf-title">Vitals</h2>
     <div class="cd-vitals">
       <div class="cd-vital cd-vital--hp"><span class="cd-vital-label">{{ icon('heart') }} HP</span><span class="cd-vital-val">{{ character.max_hp }}</span></div>
@@ -69,12 +115,12 @@
       <div class="cd-vital" title="Walking speed"><span class="cd-vital-label">{{ icon('move') }} Speed</span><span class="cd-vital-val">{{ sheet.speed }} ft</span></div>
       <div class="cd-vital" title="Initiative bonus (Dexterity modifier): click to roll" data-roll-bonus="{{ sheet.initiative }}" data-roll-label="Initiative" role="button" tabindex="0"><span class="cd-vital-label">Init.</span><span class="cd-vital-val">{{ sheet.initiative_text }}</span></div>
       <div class="cd-vital" title="Proficiency bonus (from level)"><span class="cd-vital-label">Prof.</span><span class="cd-vital-val">{{ sheet.prof_text }}</span></div>
-      <div class="cd-vital" title="Passive Perception: 10 + Perception bonus"><span class="cd-vital-label">Passive Perc.</span><span class="cd-vital-val">{{ sheet.passive_perception }}</span></div>
+      <div class="cd-vital" title="Passive perception: 10 + Perception bonus"><span class="cd-vital-label">Passive perc.</span><span class="cd-vital-val">{{ sheet.passive_perception }}</span></div>
     </div>
   </section>
 
-  <section class="cf-card" aria-label="Abilities and saving throws" data-roll-character="{{ character.id }}">
-    <h2 class="cf-title">Abilities &amp; Saving throws</h2>
+  <section class="cf-card o-paper" aria-label="Abilities and saving throws" data-roll-character="{{ character.id }}">
+    <h2 class="cf-title">Abilities &amp; saving throws</h2>
     <div class="roll-bar" aria-label="Rolling">
       <span class="roll-bar-hint">Click a bonus to roll it. Everyone in the campaign sees the result.</span>
       <fieldset class="roll-mode roll-mode--small" aria-label="Roll mode">
@@ -90,75 +136,129 @@
         <span class="lbl cd-ab-name">{{ ab.label }}</span>
         <span class="val">{{ ab.score }}</span>
         <span class="mod cd-ab-mod roll-target" title="Roll {{ ab.name }} check" data-roll-bonus="{{ ab.mod }}" data-roll-label="{{ ab.name }} check" role="button" tabindex="0">{{ ab.text }}</span>
-        <span class="cd-ab-save roll-target{{ ' is-prof' if sv.proficient }}" title="Roll {{ ab.name }} saving throw{{ ' (proficient)' if sv.proficient }}" data-roll-bonus="{{ sv.bonus }}" data-roll-label="{{ ab.name }} saving throw" role="button" tabindex="0"><span class="mark" aria-hidden="true">{{ '●' if sv.proficient else '○' }}</span> Save <b>{{ sv.text }}</b></span>
+        <span class="cd-ab-save roll-target{{ ' is-prof' if sv.proficient }}" title="Roll {{ ab.name }} saving throw{{ ' (proficient)' if sv.proficient }}" data-roll-bonus="{{ sv.bonus }}" data-roll-label="{{ ab.name }} saving throw" role="button" tabindex="0"><span class="mark pm pm-{{ 1 if sv.proficient else 0 }}" aria-hidden="true">{{ '●' if sv.proficient else '○' }}</span> Save <b>{{ sv.text }}</b></span>
       </div>
       {% endfor %}
     </div>
   </section>
 
-  <section class="cf-card" aria-label="Skills">
+
+  <section class="cf-card o-paper" aria-label="Skills">
     <h2 class="cf-title">Skills <span class="cf-count">{{ sheet.skills|selectattr('level')|list|length }} trained</span></h2>
     <div class="cd-skills">
       {% for sk in sheet.skills %}
       <div class="sheet-skill{{ ' is-prof' if sk.level == 1 }}{{ ' is-expert' if sk.level == 2 }}"
            title="{{ sk.label }} ({{ sk.ability }}){{ ' - proficient' if sk.level == 1 }}{{ ' - expertise' if sk.level == 2 }}: click to roll"
            data-roll-bonus="{{ sk.bonus }}" data-roll-label="{{ sk.label }}" role="button" tabindex="0">
-        <span class="mark" aria-hidden="true">{{ '◆' if sk.level == 2 else ('●' if sk.level == 1 else '○') }}</span>
+        <span class="mark pm pm-{{ sk.level }}" aria-hidden="true">{{ '◆' if sk.level == 2 else ('●' if sk.level == 1 else '○') }}</span>
         <span class="lbl">{{ sk.label }} <small>{{ sk.ability }}</small></span><span class="val">{{ sk.text }}</span>
       </div>
       {% endfor %}
     </div>
-    <p class="cd-legend">○ untrained &nbsp; ● proficient &nbsp; ◆ expertise (double proficiency)</p>
+    <p class="cd-legend"><i class="pm pm-0" aria-hidden="true">○</i> untrained &nbsp; <i class="pm pm-1" aria-hidden="true">●</i> proficient &nbsp; <i class="pm pm-2" aria-hidden="true">◆</i> expertise (double proficiency)</p>
+  </section>
+
+  {% if attacks %}
+  <section class="cf-card o-paper" aria-label="Attacks">
+    <h2 class="cf-title">Attacks <span class="cf-count">{{ attacks|length }}</span></h2>
+    <ul class="atk-list">
+      {% for a in attacks %}
+      <li class="atk-row">
+        <span class="atk-name">{{ a.name }}{% if a.damage_type %}<small class="atk-type">{{ a.damage_type }}</small>{% endif %}</span>
+        <button type="button" class="atk-btn atk-btn--hit" title="Roll {{ a.name }} to hit" data-roll-bonus="{{ a.attack_bonus }}" data-roll-label="{{ a.name }} attack"><small>To hit</small><b>{{ a.to_hit_text }}</b></button>
+        {% if a.damage %}
+        <button type="button" class="atk-btn atk-btn--dmg" title="Roll {{ a.name }} damage" data-roll-bonus="{{ a.damage_bonus }}" data-roll-dice='{{ a.dice_json }}' data-roll-label="{{ a.name }} damage{{ ' (' ~ a.damage_type ~ ')' if a.damage_type }}"><small>Damage</small><b>{{ a.damage }}</b></button>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
   </section>
   {% endif %}
 
-  <section class="cf-card" aria-label="Notes">
-    <h2 class="cf-title">Notes</h2>
-    <div class="detail-notes">{% if notes_html %}{{ notes_html | safe }}{% else %}<em>No notes recorded.</em>{% endif %}</div>
+  {% if slots %}
+  <section class="cf-card o-paper" aria-label="Spell slots">
+    <h2 class="cf-title">Spell slots <span class="cf-count">{% if can_edit %}click a gem to spend or restore a slot{% else %}full gems are slots left{% endif %}</span></h2>
+    <div class="slot-board" data-slots data-character-id="{{ character.id }}" data-who="{{ character.name }}" data-can-edit="{{ 1 if can_edit else 0 }}" data-slots-state='{{ slots|tojson }}'>
+      <ul class="slot-fallback">{% for s in slots %}<li>Level {{ s.level }}: {{ s.max - s.used }} of {{ s.max }} left</li>{% endfor %}</ul>
+    </div>
+    <p class="hint-text" data-slots-status role="status"></p>
   </section>
+  {% endif %}
+
+  {% if spells %}
+  <section class="cf-card o-paper" aria-label="Spells">
+    <h2 class="cf-title">Spells <span class="cf-count">{{ spells|length }}</span></h2>
+    {% for lvl, group in spells|groupby('spell_level') %}
+    <h3 class="spl-level">{{ 'Cantrips' if lvl == 0 else 'Level ' ~ lvl }}</h3>
+    <ul class="atk-list">
+      {% for s in group %}
+      <li class="atk-row">
+        <span class="atk-name">{{ s.name }}{% if s.note %}<small class="atk-type">{{ s.note }}</small>{% endif %}</span>
+        {% if s.damage %}<button type="button" class="atk-btn atk-btn--dmg" title="Roll {{ s.name }} damage" data-roll-bonus="{{ s.damage_bonus }}" data-roll-dice='{{ s.dice_json }}' data-roll-label="{{ s.name }} damage{{ ' (' ~ s.damage_type ~ ')' if s.damage_type }}"><small>Damage</small><b>{{ s.damage }}</b></button>{% endif %}
+        {% if can_edit and slots and s.spell_level > 0 %}<button type="button" class="atk-btn atk-btn--cast" title="Cast {{ s.name }}: spends a level {{ s.spell_level }} slot, or the next higher one" data-cast-level="{{ s.spell_level }}" data-spell-name="{{ s.name }}"><small>Cast</small><b>level {{ s.spell_level }}</b></button>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% endfor %}
+  </section>
+  {% endif %}
+
+  {% if level_history|length > 1 %}
+  <section class="cf-card o-paper" aria-label="Stats by level">
+    <h2 class="cf-title">Stats by level <span class="cf-count">{{ level_history|length }} saved</span></h2>
+    <div class="lv-scroll">
+      <table class="lv-table">
+        <thead><tr><th scope="col">Level</th><th scope="col">HP</th><th scope="col">AC</th><th scope="col">Speed</th><th scope="col">STR</th><th scope="col">DEX</th><th scope="col">CON</th><th scope="col">INT</th><th scope="col">WIS</th><th scope="col">CHA</th></tr></thead>
+        <tbody>
+          {% for r in level_history %}
+          <tr{% if r.level == character.level %} class="is-current" aria-current="true"{% endif %}>
+            <th scope="row">{{ r.level }}{% if r.level == character.level %} <span class="lv-now">now</span>{% endif %}</th>
+            <td>{{ r.max_hp }}</td><td>{{ r.armor_class }}</td><td>{{ r.speed }}</td><td>{{ r.str_score }}</td><td>{{ r.dex_score }}</td><td>{{ r.con_score }}</td><td>{{ r.int_score }}</td><td>{{ r.wis_score }}</td><td>{{ r.cha_score }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="cd-legend">The row marked "now" is what battle and the sheet above use. {% if can_edit %}Change the level in Edit to switch.{% endif %}</p>
+  </section>
+  {% endif %}
+  {% endif %}
+
+
+  {% if stats_hidden %}{{ side_cards() }}{% endif %}
 
   {% if not stats_hidden and sheets %}
-  <section class="cf-card" aria-label="Sheets">
-    <h2 class="cf-title">Sheets <span class="cf-count">{{ sheets|length }}</span></h2>
-    <div class="sheet-thumbs" data-sheet-thumbs>
-      {% for s in sheets %}
-      <div class="sheet-thumb{{ ' is-active' if loop.first else '' }}">
-        <img src="{{ url_for('uploaded_file', filename=s.image_path) }}" alt="Sheet {{ loop.index }}"
-             role="button" tabindex="0" aria-label="Show sheet {{ loop.index }}"
-             data-sheet-src="{{ url_for('uploaded_file', filename=s.image_path) }}"
-             {% if can_delete %}data-viewer-delete-url="{{ url_for('sheet_delete', char_id=character.id, sheet_id=s.id) }}"{% endif %}>
-        {% if can_delete %}
-        <button type="button" class="btn-icon" title="Remove"
-                data-sheet-delete-url="{{ url_for('sheet_delete', char_id=character.id, sheet_id=s.id) }}"
-                data-confirm-msg="Remove this sheet image?">{{ icon('x') }}</button>
-        {% endif %}
-      </div>
-      {% endfor %}
-    </div>
-  </section>
+  {#- The additional images are browsed in the viewer on the right (arrows, and the lightbox when you click the picture); this list only feeds it. -#}
+  <ul hidden data-sheet-list>
+    {% for s in sheets %}<li data-sheet-src="{{ url_for('uploaded_file', filename=s.image_path) }}"{% if can_delete %} data-viewer-delete-url="{{ url_for('sheet_delete', char_id=character.id, sheet_id=s.id) }}"{% endif %}></li>
+    {% endfor %}
+  </ul>
   {% endif %}
 </div>
 
 {% if not stats_hidden %}
-<aside class="sheet-viewer-panel" data-sheet-viewer aria-label="Character sheet viewer">
+<div class="cd-side">
+<aside class="sheet-viewer-panel o-paper" data-sheet-viewer aria-label="Additional images">
   <div class="sheet-viewer-head">
-    <h2 class="cf-title">Character sheet</h2>
+    <h2 class="cf-title">Additional images</h2>
     {% if sheets|length > 1 %}
     <span class="sheet-viewer-nav">
-      <button type="button" class="btn-icon" data-sheet-prev title="Previous sheet" aria-label="Previous sheet">&#8249;</button>
+      <button type="button" class="btn-icon" data-sheet-prev title="Previous image" aria-label="Previous image">&#8249;</button>
       <span class="sheet-viewer-count" data-sheet-count>1 / {{ sheets|length }}</span>
-      <button type="button" class="btn-icon" data-sheet-next title="Next sheet" aria-label="Next sheet">&#8250;</button>
+      <button type="button" class="btn-icon" data-sheet-next title="Next image" aria-label="Next image">&#8250;</button>
     </span>
     {% endif %}
   </div>
   {% if sheets %}
   <div class="sheet-viewer-stage">
-    <img id="sheet-viewer-img" src="{{ url_for('uploaded_file', filename=sheets[0].image_path) }}" alt="Character sheet" title="Click to enlarge">
+    <img id="sheet-viewer-img" src="{{ url_for('uploaded_file', filename=sheets[0].image_path) }}" alt="Additional image" title="Click to enlarge">
   </div>
   {% else %}
-  <p class="hint-text">No sheet images attached.</p>
+  <p class="hint-text">No additional images attached.</p>
   {% endif %}
 </aside>
+{{ side_cards() }}
+</div>
 {% endif %}
 </div>
 {% endblock %}

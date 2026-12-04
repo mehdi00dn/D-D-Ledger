@@ -1,0 +1,174 @@
+/* DL-188: the landing page's battle preview (section 03, IMG-05).  A tracker in miniature, on paper, the way the app's own battle page reads: a round medallion and a turn track
+   on top, the order down the left with a hit point bar on every row, and a dark tray under it for damage, healing and conditions, with a one-line log.  Demo data only (nothing is saved or sent).
+   Loaded after landing-previews.css, whose .lp frame, easing and entrance classes it uses.  Icons are the app's own (see templates/_landing_battle_icons.html).  No inline styles (the Content-Security-Policy forbids them). */
+
+.lp-battle-frame { background: var(--paper-base); }
+.lp-tracker { --hp-w: clamp(86px, 24cqi, 128px); display: grid; border: 0; border-radius: 0; box-shadow: none; color: var(--paper-ink); }
+.lp-ico { flex: none; inline-size: 1em; block-size: 1em; }          /* each icon carries its own fill or stroke, as in the app */
+
+/* ---- the head: the round medallion, the encounter, and the button that moves the order ---- */
+.lp-tr-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: clamp(16px, 3.6cqi, 22px) clamp(16px, 3.6cqi, 24px) 12px; }
+.lp-medal { position: relative; display: grid; place-items: center; align-content: center; inline-size: 62px; aspect-ratio: 1; border-radius: 50%;
+  background: radial-gradient(circle at 32% 26%, #353d33, var(--oak-charcoal-700) 70%);
+  box-shadow: 0 0 0 2px var(--oak-brass-500), 0 0 0 5px rgba(185, 154, 87, 0.22), inset 0 1px 2px rgba(255, 255, 255, 0.14), 0 9px 16px -7px rgba(0, 0, 0, 0.65); }
+.lp-medal small { font: 600 8.5px/1 var(--font-body); letter-spacing: 0.16em; text-transform: uppercase; color: rgba(237, 228, 207, 0.72); }
+.lp-medal b { display: block; margin-block-start: 1px; font: 500 1.75rem/1 var(--font-display); font-variant-numeric: tabular-nums; color: var(--oak-brass-300); }
+.lp-tr-name { font: 500 clamp(1.5rem, 5.4cqi, 2rem)/1.05 var(--font-display); letter-spacing: -0.015em; color: var(--paper-ink); }
+.lp-tr-sub { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; margin-block-start: 6px; font-size: 12.5px; font-weight: 600; color: var(--paper-ink-dim); }
+.lp-next { display: inline-flex; align-items: center; gap: 8px; padding: 11px 16px 11px 18px; border: 1px solid rgba(20, 24, 19, 0.5); border-radius: 12px; background: var(--oak-charcoal-700); font: 600 14px/1.1 var(--font-body); color: var(--oak-parchment-50); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; white-space: nowrap;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 6px 12px -6px rgba(0, 0, 0, 0.6); }
+.lp-next .lp-ico { inline-size: 16px; block-size: 16px; color: var(--oak-brass-300); }
+@media (hover: hover) { .lp-next:hover { background: var(--oak-charcoal-600); } }
+.lp-next:focus-visible, .lp-btn:focus-visible, .lp-step-btn:focus-visible, .lp-cond-btn:focus-visible, .lp-amount-input:focus-visible { outline: 2px solid var(--oak-brass-300); outline-offset: 2px; }
+.lp-who-pick:focus-visible { outline: 2px solid var(--paper-accent-ink); outline-offset: -2px; }
+
+/* the turn track: one segment per combatant, the brass one is whose turn it is */
+.lp-track { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; margin-inline: clamp(16px, 3.6cqi, 24px); margin-block-end: 8px; }
+.lp-track li { block-size: 4px; border-radius: 4px; background: rgba(50, 36, 14, 0.18); }
+.lp-track li.is-past { background: var(--oak-brass-600); opacity: 0.5; }
+.lp-track li.is-now { background: var(--oak-brass-500); box-shadow: 0 0 0 1px rgba(185, 154, 87, 0.35), 0 0 10px rgba(185, 154, 87, 0.55); }
+
+/* ---- the order ---- */
+.lp-order { display: grid; padding-inline: 8px; }
+.lp-who { position: relative; border-block-start: 1px solid var(--paper-line); }
+.lp-who:first-child { border-block-start-color: var(--paper-line-strong); }
+.lp-who-pick { display: grid; grid-template-columns: 38px 40px minmax(0, 1fr) var(--hp-w); align-items: center; gap: 10px; inline-size: 100%; min-block-size: 56px; padding: 7px 10px 7px 8px; border: 0; border-radius: 12px; background: none; text-align: start; color: var(--paper-ink); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.lp-who.is-turn { background: linear-gradient(90deg, rgba(185, 154, 87, 0.28), rgba(185, 154, 87, 0.05)); border-radius: 12px; }
+.lp-who.is-turn + .lp-who, .lp-who.is-turn { border-block-start-color: transparent; }
+.lp-who-pick[aria-checked="true"] { box-shadow: inset 0 0 0 2px var(--paper-accent-ink); }
+@media (hover: hover) { .lp-who-pick[aria-checked="false"]:hover { background: rgba(255, 252, 244, 0.45); } }
+
+.lp-who-init { display: grid; place-items: center; align-content: center; inline-size: 38px; block-size: 38px; border: 1px solid var(--paper-line-strong); border-radius: 10px; background: var(--bg-panel-inset); font: 500 1.2rem/1 var(--font-display); font-variant-numeric: tabular-nums; color: var(--paper-ink); }
+.lp-who-init small { font: 600 8px/1 var(--font-body); letter-spacing: 0.14em; text-transform: uppercase; color: var(--paper-ink-dim); }
+.lp-who.is-turn .lp-who-init { background: var(--oak-charcoal-700); border-color: var(--oak-charcoal-700); color: var(--oak-brass-300); }
+.lp-who.is-turn .lp-who-init small { color: rgba(237, 228, 207, 0.7); }
+.lp-who-art { display: block; inline-size: 40px; aspect-ratio: 1; border-radius: 50%; overflow: hidden; background: rgba(255, 252, 244, 0.7); box-shadow: 0 0 0 2px rgba(98, 70, 30, 0.3), 0 4px 8px -3px rgba(30, 20, 8, 0.5); }
+.lp-who--party .lp-who-art { box-shadow: 0 0 0 2px rgba(104, 125, 96, 0.85), 0 4px 8px -3px rgba(30, 20, 8, 0.5); }       /* a ring in the side's colour: moss for the party, rust for the goblins */
+.lp-who--goblins .lp-who-art { box-shadow: 0 0 0 2px rgba(150, 74, 56, 0.85), 0 4px 8px -3px rgba(30, 20, 8, 0.5); }
+.lp-who-art img { display: block; inline-size: 100%; block-size: 100%; object-fit: cover; }
+.lp-who-main { display: grid; gap: 3px; min-inline-size: 0; }
+.lp-who-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 1.12rem/1.15 var(--font-display); color: var(--paper-ink); }
+.lp-who-sub { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; min-block-size: 18px; font-size: 11.5px; font-weight: 600; color: var(--paper-ink-dim); }
+.lp-side { font-size: 9.5px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--paper-accent-ink); }
+.lp-side--goblins { color: #8a4a3c; }
+.lp-who-ac { display: inline-flex; align-items: center; gap: 3px; font-variant-numeric: tabular-nums; }
+.lp-who-ac .lp-ico { inline-size: 12px; block-size: 12px; }
+.lp-conds { display: contents; }
+.lp-cond { display: inline-flex; align-items: center; gap: 3px; padding: 1px 7px 1px 5px; border-radius: 999px; background: var(--oak-charcoal-700); font-size: 10px; font-weight: 600; letter-spacing: 0.04em; color: var(--oak-parchment-100); }
+.lp-cond .lp-ico { inline-size: 11px; block-size: 11px; }
+.lp-cond--blood { text-transform: capitalize; background: rgba(168, 72, 60, 0.14); box-shadow: inset 0 0 0 1px rgba(168, 72, 60, 0.45); color: #8a372d; }
+.lp-cond--down { background: #7d3a30; color: #fbf6e9; }
+.lp-cond--stable { background: var(--oak-moss-700); color: #fbf6e9; }
+
+/* the hit point bar: the fill is a scale, so it can be animated without layout; behind it a rust trail that follows a moment later, so you see what was lost */
+.lp-hp { display: grid; gap: 5px; min-inline-size: 0; }
+.lp-hp-bar { position: relative; display: block; block-size: 9px; border-radius: 999px; background: rgba(50, 36, 14, 0.2); box-shadow: inset 0 1px 2px rgba(30, 20, 8, 0.35); overflow: hidden; }
+.lp-hp-bar u, .lp-hp-bar i { position: absolute; inset: 0; border-radius: inherit; transform-origin: left center; text-decoration: none; }
+.lp-hp-bar u { background: rgba(176, 80, 62, 0.62); transform: scaleX(var(--g, 1)); }
+.lp-hp-bar i { background: var(--oak-moss-500); transform: scaleX(var(--p, 1)); }
+.lp-hp-bar::after { content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(90deg, transparent calc(25% - 0.5px), rgba(255, 252, 244, 0.55) calc(25% - 0.5px) calc(25% + 0.5px), transparent calc(25% + 0.5px)),
+              linear-gradient(90deg, transparent calc(50% - 0.5px), rgba(255, 252, 244, 0.55) calc(50% - 0.5px) calc(50% + 0.5px), transparent calc(50% + 0.5px)),
+              linear-gradient(90deg, transparent calc(75% - 0.5px), rgba(255, 252, 244, 0.55) calc(75% - 0.5px) calc(75% + 0.5px), transparent calc(75% + 0.5px)); }
+.lp-who.is-hurt .lp-hp-bar i { background: var(--oak-brass-600); }
+.lp-who.is-low .lp-hp-bar i { background: #a8483c; }
+.lp-hp-num { font-size: 11.5px; font-weight: 600; text-align: end; font-variant-numeric: tabular-nums; color: var(--paper-ink-dim); }
+.lp-hp-num b { font: 500 1.2rem/1 var(--font-display); color: var(--paper-ink); }
+
+/* a player at 0 makes death saves: three passes and they are stable, three fails and they are gone */
+.lp-saves { display: none; justify-items: end; gap: 4px; }
+.lp-who.is-saving .lp-hp-bar, .lp-who.is-saving .lp-hp-num { display: none; }
+.lp-who.is-saving .lp-saves { display: grid; }
+.lp-pips { display: inline-flex; align-items: center; gap: 4px; }
+.lp-pips::before { content: attr(data-l); margin-inline-end: 3px; font: 600 8.5px/1 var(--font-body); letter-spacing: 0.1em; text-transform: uppercase; color: var(--paper-ink-dim); }
+.lp-pips--ok { --pip: var(--oak-moss-500); }
+.lp-pips--bad { --pip: #a8483c; }
+.lp-pips s { display: block; inline-size: 12px; block-size: 12px; border: 1.5px solid var(--pip); border-radius: 50%; text-decoration: none; background: transparent; }
+.lp-pips s.is-on { background: var(--pip); }
+
+.lp-who.is-down .lp-who-art, .lp-who.is-down .lp-who-name { opacity: 0.55; }
+.lp-who.is-down .lp-who-art { filter: grayscale(1); }
+.lp-who.is-down.is-npc .lp-who-name, .lp-who.is-dead .lp-who-name { text-decoration: line-through; text-decoration-thickness: 1px; }
+.lp-who.is-dead .lp-who-art, .lp-who.is-dead .lp-who-name { opacity: 0.4; }
+
+/* the number that rises off a row when it takes damage or is healed */
+.lp-delta { position: absolute; inset-block-start: 8px; inset-inline-end: calc(var(--hp-w) + 34px); display: inline-flex; align-items: center; gap: 3px; pointer-events: none; font: 500 1.35rem/1 var(--font-display); font-variant-numeric: tabular-nums; text-shadow: 0 1px 0 rgba(255, 252, 244, 0.8); }
+.lp-delta .lp-ico { inline-size: 15px; block-size: 15px; }
+.lp-delta--dmg { color: #9b3a2e; }
+.lp-delta--heal { color: var(--oak-moss-700); }
+
+/* ---- the tray: who it is on, how much, damage or heal, the conditions, and what just happened ---- */
+.lp-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 10px 14px; margin: 10px 12px 12px; padding: 12px 14px 11px; border-radius: 14px; background: var(--oak-charcoal-700); box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.5), inset 0 -1px 0 rgba(255, 255, 255, 0.05); color: var(--oak-parchment-200); }
+.lp-target { display: flex; align-items: center; gap: 11px; min-inline-size: 0; }
+.lp-target-art { flex: none; display: block; inline-size: 42px; aspect-ratio: 1; border-radius: 50%; overflow: hidden; background: rgba(255, 252, 244, 0.7); box-shadow: 0 0 0 2px rgba(210, 181, 116, 0.7), 0 6px 10px -4px rgba(0, 0, 0, 0.7); }
+.lp-target-art img { display: block; inline-size: 100%; block-size: 100%; object-fit: cover; }
+.lp-target-text { display: grid; min-inline-size: 0; }
+.lp-target-text small { font: 600 10px/1.2 var(--font-body); letter-spacing: 0.12em; text-transform: uppercase; color: rgba(237, 228, 207, 0.58); }
+.lp-target-text b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-block-start: 1px; font: 500 1.2rem/1.15 var(--font-display); color: var(--oak-parchment-50); }
+.lp-target-text span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-block-start: 1px; font-size: 11.5px; font-variant-numeric: tabular-nums; color: rgba(237, 228, 207, 0.66); }
+.lp-amount { display: inline-flex; align-items: center; border: 1px solid rgba(237, 228, 207, 0.22); border-radius: 12px; background: rgba(255, 255, 255, 0.05); }
+.lp-step-btn { inline-size: 34px; block-size: 40px; border: 0; background: none; font: 500 1.3rem/1 var(--font-display); color: var(--oak-parchment-100); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; border-radius: 11px; }
+.lp-amount-input { inline-size: 44px; block-size: 40px; padding: 0; border: 0; background: none; text-align: center; font: 500 1.25rem/1 var(--font-display); font-variant-numeric: tabular-nums; color: var(--oak-parchment-50); -moz-appearance: textfield; appearance: textfield; }
+.lp-amount-input::-webkit-outer-spin-button, .lp-amount-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.lp-apply { display: inline-flex; gap: 8px; }
+.lp-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 0 16px 0 13px; block-size: 42px; border: 1px solid transparent; border-radius: 12px; font: 600 13.5px/1 var(--font-body); color: #fbf6e9; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 6px 10px -6px rgba(0, 0, 0, 0.7); }
+.lp-btn .lp-ico { inline-size: 18px; block-size: 18px; }
+.lp-btn--dmg { background: linear-gradient(180deg, #a5453b, #80312a); border-color: #b0564a; }
+.lp-btn--heal { background: linear-gradient(180deg, #5f7a57, #475f40); border-color: #7b9971; }
+.lp-cond-row { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; padding-block-start: 10px; border-block-start: 1px solid rgba(237, 228, 207, 0.1); }
+.lp-cond-btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px 6px 9px; border: 1px solid rgba(237, 228, 207, 0.24); border-radius: 999px; background: none; font: 600 12px/1.2 var(--font-body); color: var(--oak-parchment-200); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.lp-cond-btn .lp-ico { inline-size: 15px; block-size: 15px; color: var(--oak-brass-300); }
+.lp-cond-btn[aria-pressed="true"] { background: var(--oak-parchment-100); border-color: var(--oak-parchment-100); color: var(--oak-charcoal-700); }
+.lp-cond-btn[aria-pressed="true"] .lp-ico { color: #7a5a1f; }
+.lp-log { grid-column: 1 / -1; display: flex; align-items: flex-start; gap: 8px; min-block-size: calc(2 * 1.4em); padding-block-start: 9px; border-block-start: 1px solid rgba(237, 228, 207, 0.1); font-size: 12.5px; line-height: 1.4; color: rgba(237, 228, 207, 0.82); }
+.lp-log .lp-ico { margin-block-start: 0.18em; inline-size: 14px; block-size: 14px; color: var(--oak-brass-300); }
+.lp-log.is-dmg .lp-ico { color: #e08a7a; }
+.lp-log.is-heal .lp-ico { color: #9dbd92; }
+@media (hover: hover) {
+  .lp-step-btn:hover { background: rgba(237, 228, 207, 0.1); }
+  .lp-cond-btn[aria-pressed="false"]:hover { border-color: var(--oak-brass-300); color: var(--oak-parchment-50); }
+  .lp-btn--dmg:hover { background: linear-gradient(180deg, #b24f44, #8a3830); }
+  .lp-btn--heal:hover { background: linear-gradient(180deg, #688561, #4f6a47); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .lp-who, .lp-who-pick, .lp-who-init, .lp-cond-btn { transition: background-color 200ms ease, box-shadow 200ms ease, color 160ms ease, border-color 160ms ease; }
+  .lp-who-art, .lp-who-name { transition: opacity 240ms ease, filter 240ms ease; }
+  .lp-hp-bar i { transition: transform 320ms var(--lp-ease), background-color 240ms ease; }
+  .lp-hp-bar u { transition: transform 520ms var(--lp-ease) 260ms; }
+  .lp-track li { transition: background-color 220ms ease, box-shadow 220ms ease, opacity 220ms ease; }
+  .lp-next, .lp-btn, .lp-step-btn { transition: transform 160ms var(--lp-ease), background-color 160ms ease; }
+  .lp-next:active, .lp-btn:active, .lp-step-btn:active { transform: scale(0.96); }
+  .lp-who-pick:active { transform: scale(0.99); }
+  .lp-medal b.is-new { animation: lp-round 360ms var(--lp-ease); }
+  .lp-delta { animation: lp-float 800ms var(--lp-ease) both; }
+  .lp-log.is-new .lp-log-text { animation: lp-log 260ms var(--lp-ease); }
+  .lp-pips s { transition: background-color 180ms ease; }
+  @keyframes lp-float { 0% { opacity: 0; transform: translateY(8px) scale(0.9); } 20% { opacity: 1; transform: translateY(0) scale(1); } 100% { opacity: 0; transform: translateY(-16px); } }
+  @keyframes lp-round { from { transform: translateY(-8px) scale(0.85); opacity: 0.2; } to { transform: none; opacity: 1; } }
+  @keyframes lp-log { from { transform: translateY(5px); opacity: 0; } to { transform: none; opacity: 1; } }
+}
+@media (prefers-reduced-motion: reduce) { .lp-delta { display: none; } }
+
+/* ---------- Narrow frames (the frame is measured, not the window) ---------- */
+@container (max-width: 520px) {
+  .lp-tracker { --hp-w: 78px; }
+  .lp-tr-head { gap: 11px; }
+  .lp-medal { inline-size: 52px; }
+  .lp-medal b { font-size: 1.5rem; }
+  .lp-who-pick { grid-template-columns: 34px 36px minmax(0, 1fr) var(--hp-w); gap: 8px; padding-inline: 6px 8px; }
+  .lp-who-init { inline-size: 34px; block-size: 34px; }
+  .lp-who-art { inline-size: 36px; }
+  .lp-who-name { font-size: 1.02rem; }
+  .lp-controls { grid-template-columns: 1fr auto; }
+  .lp-target { grid-column: 1 / -1; }
+  .lp-apply { grid-column: 1 / -1; }
+  .lp-apply .lp-btn { flex: 1; block-size: 46px; }
+  .lp-amount { justify-self: start; }
+  .lp-cond-btn { padding-block: 8px; }
+}
+@container (max-width: 400px) {
+  .lp-tr-head { grid-template-columns: auto minmax(0, 1fr); }
+  .lp-next { grid-column: 1 / -1; justify-content: center; }
+  .lp-side { display: none; }
+}

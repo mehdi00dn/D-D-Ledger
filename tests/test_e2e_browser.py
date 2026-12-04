@@ -1,5 +1,6 @@
 """Real-browser checks (Chromium via Playwright) against a live server process."""
 import json, os, re, uuid, time
+import pubid
 import pytest
 import requests
 if os.path.isdir('/opt/pw-browsers'):                       # pre-installed browsers (some sandboxes); CI installs its own
@@ -19,12 +20,18 @@ class Api:
     def __init__(self, base):
         self.base = base; self.s = CsrfSession(base)
         self.name = f'e{uuid.uuid4().hex[:9]}'
-        r = self.s.post(base + '/register', data={'username': self.name, 'password': 'secret12', 'confirm': 'secret12'}, allow_redirects=False)
+        r = self.s.post(base + '/register', data={'username': self.name, 'password': 'secret12', 'email': 'player@example.com', 'confirm': 'secret12', 'accept_terms': '1', 'accept_cookies': '1'}, allow_redirects=False)
         assert r.status_code == 302
+        import database                                                    # DL-165: these helper accounts start unlocked, like accounts that predate the rule
+        db = database.get_db()
+        try:
+            db.execute('UPDATE users SET email_confirm_required = FALSE WHERE username = ?', (self.name,)); db.commit()
+        finally:
+            db.close()
     def post(self, path, **kw): return self.s.post(self.base + path, allow_redirects=False, **kw)
     def get(self, path, **kw): return self.s.get(self.base + path, **kw)
     def campaign(self, name='E2E'):
-        r = self.post('/campaigns/new', data={'name': name}); return int(re.search(r'/campaigns/(\d+)/', r.headers['Location']).group(1))
+        r = self.post('/campaigns/new', data={'name': name}); return pubid.pk('campaigns', r.headers['Location'])
     def character(self, cid, name, **f):
         self.post(f'/campaigns/{cid}/characters/new', data={'name': name, 'max_hp': '30', **{k: str(v) for k, v in f.items()}}, **({'files': f.pop('files')} if 'files' in f else {}))
         return next(c['id'] for c in self.get(f'/campaigns/{cid}/api/characters').json() if c['name'] == name)
@@ -51,6 +58,11 @@ def wait_text(page, needles, timeout=12.0):
             return
         page.wait_for_timeout(300)
     raise AssertionError(f'{needles} never appeared; page said: {text[:300]!r}')
+
+
+def _settled(page):
+    """Wait for the finite animations (the page-enter slide) to finish, so a position is measured where it will stay."""
+    page.evaluate("() => Promise.all(document.getAnimations().filter(a => a.effect && a.effect.getComputedTiming().iterations !== Infinity).map(a => a.finished.catch(() => null)))")
 
 
 def _collect(page):
@@ -82,7 +94,7 @@ def test_ui_delete_flows_never_land_on_a_404(pw, shared_server):
         landed = page.request.get(page.url)
         assert landed.status == 200, f'{path}: after delete landed on {page.url} -> {landed.status}'
     page.goto(base + '/campaigns')
-    resp = _confirm_delete(page, f'form[action$="/campaigns/{cid}/delete"]')
+    resp = _confirm_delete(page, f'form[action$="/campaigns/{pubid.short("campaigns", cid)}/delete"]')
     assert page.request.get(page.url).status == 200 and page.url.rstrip('/').endswith('/campaigns')
     assert not [b for b in bad if b[0] >= 400 and '/delete' not in b[1]], bad
     ctx.close()
@@ -164,7 +176,7 @@ def test_invite_autocomplete_and_inline_feedback(pw, shared_server):
 def test_drawing_persists_after_reload(pw, shared_server):
     base = shared_server.url; api = Api(base); cid = api.campaign('Map')
     r = api.post(f'/campaigns/{cid}/maps/new', data={'name': 'Draw', 'blank_width': '800', 'blank_height': '600'})
-    mid = int(re.search(r'/maps/(\d+)', r.headers['Location']).group(1))
+    mid = pubid.pk('maps', r.headers['Location'])
     ctx = api.context(pw, base); page = ctx.new_page(); bad, errs = _collect(page)
     page.goto(base + f'/campaigns/{cid}/maps/{mid}'); page.wait_for_load_state('networkidle'); page.wait_for_timeout(800)
     if page.locator('#setup-confirm-btn').is_visible():
@@ -188,7 +200,7 @@ def test_drawing_persists_after_reload(pw, shared_server):
 def test_fog_flyout_paints_fog_over_tokens_and_animates(pw, shared_server):
     base = shared_server.url; api = Api(base); cid = api.campaign('Fog')
     r = api.post(f'/campaigns/{cid}/maps/new', data={'name': 'Mist', 'blank_width': '800', 'blank_height': '600'})
-    mid = int(re.search(r'/maps/(\d+)', r.headers['Location']).group(1))
+    mid = pubid.pk('maps', r.headers['Location'])
     ctx = api.context(pw, base); page = ctx.new_page(); bad, errs = _collect(page)
     page.goto(base + f'/campaigns/{cid}/maps/{mid}'); page.wait_for_load_state('networkidle'); page.wait_for_timeout(800)
     if page.locator('#setup-confirm-btn').is_visible():
@@ -223,7 +235,7 @@ def test_lightbox_arrows_sit_beside_the_image(pw, shared_server):
     char_id = next(c['id'] for c in api.get(f'/campaigns/{cid}/api/characters').json() if c['name'] == 'Gallery')
     ctx = api.context(pw, base); page = ctx.new_page(); bad, errs = _collect(page)
     page.goto(base + f'/campaigns/{cid}/characters/{char_id}'); page.wait_for_load_state('networkidle')
-    page.locator('.sheet-thumbs img[data-sheet-src]').nth(1).click()           # the thumbnail picks the sheet in the viewer ...
+    page.locator('[data-sheet-next]').click()                                  # the arrow steps to the next image in the viewer ...
     page.click('#sheet-viewer-img')                                            # ... and the viewer opens the lightbox on it
     page.wait_for_selector('#image-lightbox:not([hidden])'); page.wait_for_timeout(400)
     img, prev, nxt = (page.locator(s).bounding_box() for s in ('#lightbox-img', '#lightbox-prev-btn', '#lightbox-next-btn'))
@@ -252,6 +264,24 @@ def test_lightbox_arrows_sit_beside_the_image(pw, shared_server):
     page.screenshot(path='/tmp/lightbox-first.png')
     assert not errs, errs
     ctx.close()
+
+
+def test_next_turn_button_stays_put_when_the_current_name_changes(pw, shared_server):
+    base = shared_server.url; dm = Api(base); cid = dm.campaign('Steady')
+    for name, init in (('Al', 18), ('Bartholomew the Very Long-Named', 9)):
+        chid = dm.character(cid, name)
+        pid = dm.post(f'/campaigns/{cid}/api/battle/add', json={'character_id': chid}).json()[-1]['id']
+        dm.post(f'/campaigns/{cid}/api/battle/{pid}/initiative', json={'value': init})
+    ctx = dm.context(pw, base); page = ctx.new_page(); page.set_viewport_size({'width': 1280, 'height': 800})
+    page.goto(base + f'/campaigns/{cid}/battle'); page.wait_for_selector('#turn-bar:not([hidden])')
+    box = lambda: page.locator('#next-turn-btn').bounding_box()
+    page.click('#next-turn-btn'); page.wait_for_selector('#turn-now:not([hidden])')
+    first = box()
+    page.click('#next-turn-btn'); page.wait_for_timeout(600)
+    assert 'Bartholomew' in page.locator('#turn-now').inner_text()
+    second = box()
+    assert abs(first['x'] - second['x']) < 0.5 and abs(first['y'] - second['y']) < 0.5     # the name sits after the buttons
+    assert page.locator('#turn-now').bounding_box()['x'] > second['x'] + second['width']
 
 
 def test_turn_tracker_highlights_the_active_turn_for_everyone(pw, shared_server):
@@ -376,7 +406,7 @@ def test_class_dropdown_hover_guide_select_clear_and_icons(pw, shared_server):
     assert page.input_value('#class_key') == '' and page.inner_text('#class-trigger-text') == 'No class'
     page.mouse.move(5, 5)                                                      # a resting pointer over the menu would hover-select over the keys
     page.focus('#class-trigger'); page.keyboard.press('ArrowDown')            # keyboard: open, move, choose
-    page.keyboard.press('ArrowDown'); page.keyboard.press('ArrowDown'); page.keyboard.press('ArrowDown'); page.keyboard.press('Enter')
+    page.keyboard.press('ArrowDown'); page.keyboard.press('ArrowDown'); page.keyboard.press('Enter')       # the menu has two columns: down moves a row
     assert page.input_value('#class_key') == 'bard'
     page.click('#class-trigger')
     page.evaluate("() => document.documentElement.setAttribute('data-theme', 'light')")
@@ -385,8 +415,8 @@ def test_class_dropdown_hover_guide_select_clear_and_icons(pw, shared_server):
     page.keyboard.press('Escape')
     page.screenshot(path='/tmp/class-picker.png')
     page.click('.cf-bar button[type=submit]'); page.wait_for_timeout(1200)
-    page.goto(base + f'/campaigns/{cid}/characters'); page.wait_for_selector('.dossier-name .class-icon')
-    assert page.locator('.dossier-name .class-icon').get_attribute('title') == 'Bard'
+    page.goto(base + f'/campaigns/{cid}/characters'); page.wait_for_selector('.dossier-card [title=Bard]')
+    assert page.locator('.dossier-card [title=Bard]').first.get_attribute('title') == 'Bard'
     chid = next(c for c in dm.get(f'/campaigns/{cid}/api/characters').json() if c['name'] == 'Merlin')['id']
     dm.post(f'/campaigns/{cid}/api/battle/add', json={'character_id': chid})
     page.goto(base + f'/campaigns/{cid}/battle'); page.wait_for_selector('.battle-name .class-icon')
@@ -430,15 +460,15 @@ def test_invitation_flow_in_the_browser(pw, shared_server):
     dpage.screenshot(path='/tmp/invite-owner.png')
 
     pctx = pl.context(pw, base); ppage = pctx.new_page(); pbad, perrs = _collect(ppage)
-    ppage.goto(base + '/campaigns'); ppage.wait_for_selector('.nav-badge')
-    assert ppage.inner_text('.nav-badge') == '1'
-    assert 'Campaigns' in ppage.inner_text('.sidebar-nav') and ppage.locator('.foot-bell').count() == 0     # outside a campaign: Campaigns + Notifications in the menu
-    ppage.click('.nav-notifications'); ppage.wait_for_selector('.notification-card.is-unread'); ppage.wait_for_timeout(700)
+    ppage.goto(base + '/campaigns'); ppage.wait_for_selector('.pub-badge')
+    assert ppage.inner_text('.pub-badge') == '1'
+    assert ppage.locator('.sidebar').count() == 0 and 'Campaigns' in ppage.inner_text('.pub-links') and ppage.locator('.pub-bell .pub-badge').inner_text() == '1'       # outside a campaign: the site header (Campaigns, Notifications), no sidebar
+    ppage.click('.pub-bell'); ppage.wait_for_selector('.notification-card.is-unread'); ppage.wait_for_timeout(700)
     assert 'invited you to Invites' in ppage.inner_text('.notification-card')
     ppage.screenshot(path='/tmp/invite-player.png')
     ppage.evaluate("() => document.documentElement.setAttribute('data-theme', 'light')")
     ppage.wait_for_timeout(400); ppage.screenshot(path='/tmp/invite-player-light.png')
-    ppage.click('.notification-card button:has-text("Accept")'); ppage.wait_for_url(f'**/campaigns/{cid}/**')
+    ppage.click('.notification-card button:has-text("Accept")'); ppage.wait_for_url(f'**/campaigns/{pubid.short("campaigns", cid)}/**')
     assert ppage.locator('.nav-badge').count() == 0
     # inside a campaign the bell is an icon-only button beside the theme switch, not a menu entry
     assert ppage.locator('.sidebar-nav .nav-notifications').count() == 0
@@ -468,7 +498,7 @@ def test_invite_link_options_appear_live_when_the_access_mode_changes(pw, shared
     page.click('label.access-option:has(input[value=private])')
     assert page.is_hidden('#invite-links')
     page.click('label.access-option:has(input[value=invite_link])')
-    page.screenshot(path='/tmp/invite_links_unsaved.png', clip=page.locator('#invite-links').bounding_box())
+    page.locator('#invite-links').screenshot(path='/tmp/invite_links_unsaved.png')
 
     # Create a link straight away: no page navigation, the link appears in place, and the mode is now saved.
     marker = page.evaluate("window.__marker = 'same-page'")
@@ -480,7 +510,7 @@ def test_invite_link_options_appear_live_when_the_access_mode_changes(pw, shared
     page.wait_for_selector('[data-invite-link-row]:has-text("0 / 3 used")')
     assert q_mode(cid) == 'invite_link'
     page.wait_for_timeout(600)
-    page.screenshot(path='/tmp/invite_links_saved.png', clip=page.locator('#invite-links').bounding_box())
+    page.locator('#invite-links').screenshot(path='/tmp/invite_links_saved.png')
 
     # a second link stacks on top, and the revoke button on the freshly-added row works
     page.click('#invite-link-form button[type=submit]'); page.locator('[data-invite-link-row]').nth(1).wait_for()
@@ -556,6 +586,7 @@ def test_custom_conditions_are_typed_in_place_and_capped_at_three(pw, shared_ser
     dpage.click('#close-conditions-modal')
     assert sorted(dpage.locator('.battle-row .cond-chip.cond-custom').all_text_contents()) == ['<b onclick=alert(1)>x', 'On fire']
     ppage.wait_for_selector('.battle-row .cond-chip.cond-custom', timeout=15000)           # the party sees it on a PC row
+    ppage.wait_for_function("() => document.querySelectorAll('.battle-row .cond-chip.cond-custom').length === 2", timeout=15000)   # the live update can lag one beat behind the first chip
     assert ppage.locator('.battle-row .cond-chip.cond-custom').count() == 2
     assert dpage.locator('.battle-row .cond-chip.cond-custom svg').count() == 0 and dpage.locator('.battle-row .cond-chip.cond-custom b').count() == 0 and dialogs == []   # markup stays text
     assert not derrs
@@ -574,6 +605,7 @@ def test_condition_chip_x_removes_it_on_hover(pw, shared_server):
     chip = dpage.locator('.cond-chip.cond-prone')
     x = chip.locator('.cond-x')
     opacity = lambda: float(x.evaluate("(el) => getComputedStyle(el).opacity"))
+    _settled(dpage)
     before = chip.bounding_box(); row_before = dpage.locator('.cond-row').bounding_box()
     assert opacity() == 0                                                            # invisible until hover
     chip.hover(); dpage.wait_for_timeout(400)
@@ -601,7 +633,7 @@ def test_dm_places_characters_on_a_map_without_a_battle(pw, shared_server):
     dm.add_member(cid, player)
     dm.character(cid, 'Aria'); dm.character(cid, 'Goblin')
     r = dm.post(f'/campaigns/{cid}/maps/new', data={'name': 'Cave', 'blank_width': '800', 'blank_height': '600'})
-    mid = int(re.search(r'/maps/(\d+)', r.headers['Location']).group(1))
+    mid = pubid.pk('maps', r.headers['Location'])
     dctx = dm.context(pw, base); page = dctx.new_page(); bad, errs = _collect(page)
     pctx = player.context(pw, base); ppage = pctx.new_page()
     page.goto(base + f'/campaigns/{cid}/maps/{mid}'); page.wait_for_load_state('networkidle'); page.wait_for_timeout(800)
@@ -645,7 +677,7 @@ def test_dm_places_characters_on_a_map_without_a_battle(pw, shared_server):
 
 def _open_map(pw, base, api, cid, name='Arena'):
     r = api.post(f'/campaigns/{cid}/maps/new', data={'name': name, 'blank_width': '1000', 'blank_height': '700'})
-    mid = int(re.search(r'/maps/(\d+)', r.headers['Location']).group(1))
+    mid = pubid.pk('maps', r.headers['Location'])
     ctx = api.context(pw, base); page = ctx.new_page(); bad, errs = _collect(page)
     page.goto(base + f'/campaigns/{cid}/maps/{mid}'); page.wait_for_load_state('networkidle'); page.wait_for_timeout(800)
     if page.locator('#setup-confirm-btn').is_visible():
@@ -746,7 +778,7 @@ def test_a_player_drags_only_the_token_assigned_to_them(pw, shared_server):
     base = shared_server.url; dm = Api(base); cid = dm.campaign('Owners')
     pl = Api(base); dm.add_member(cid, pl)
     r = dm.post(f'/campaigns/{cid}/maps/new', data={'name': 'Arena', 'blank_width': '1000', 'blank_height': '700'})
-    mid = int(re.search(r'/maps/(\d+)', r.headers['Location']).group(1))
+    mid = pubid.pk('maps', r.headers['Location'])
     api = f'/campaigns/{cid}/api/maps/{mid}'
     ids = {}
     for key, x in (('mine', 200), ('theirs', 600)):
@@ -817,7 +849,7 @@ def test_the_token_menu_stays_inside_the_map_and_the_owner_list_flips(pw, shared
     base = shared_server.url; dm = Api(base); cid = dm.campaign('Edges')
     for _ in range(3): dm.add_member(cid, Api(base))
     r = dm.post(f'/campaigns/{cid}/maps/new', data={'name': 'Arena', 'blank_width': '1000', 'blank_height': '700'})
-    mid = int(re.search(r'/maps/(\d+)', r.headers['Location']).group(1))
+    mid = pubid.pk('maps', r.headers['Location'])
     api = f'/campaigns/{cid}/api/maps/{mid}'
     ids = {k: dm.post(f'{api}/pins', json={'pin_type': 'prop', 'icon_key': 'skull', 'custom_name': k, 'x': x, 'y': y}).json()['id']
            for k, (x, y) in {'left': (25, 300), 'right': (975, 300), 'corner': (25, 25), 'top': (500, 40)}.items()}
@@ -875,9 +907,14 @@ def test_new_character_can_start_from_a_monster_in_the_manual(pw):
         assert page.is_checked('input[name="is_npc"]')
         assert page.locator('#note-blocks [data-note-hidden]:checked').count() == page.locator('#note-blocks [data-note-hidden]').count() >= 1   # the stat block starts hidden from Players
         assert 'Small humanoid' in page.inner_text('#note-blocks') and 'Nimble Escape' in page.inner_text('#note-blocks')
+        rows = page.locator('[data-attacks] .atk-edit-row')                       # the monster's attack rolls land in the Attacks card
+        assert rows.count() == 3
+        assert rows.nth(0).locator('[name=attack_name]').input_value() == 'Scimitar' and rows.nth(0).locator('[name=attack_bonus]').input_value() == '4'
+        assert rows.nth(0).locator('[name=attack_damage]').input_value() == '1d6+2' and rows.nth(0).locator('[name=attack_type]').input_value() == 'slashing'
         with page.expect_navigation():
             page.click('.cf-bar button[type=submit]')
         ch = next(c['id'] for c in dm.get(f'/campaigns/{cid}/api/characters').json() if c['name'] == 'Goblin Warrior')
+        assert [a['name'] for a in dm.get(f'/campaigns/{cid}/api/characters/{ch}/detail').json()['attacks']] == ['Scimitar', 'Shortbow', 'Weird Gaze']
         page.goto(base + f'/campaigns/{cid}/characters/{ch}'); page.wait_for_load_state('networkidle')
         assert 'Stealth' in page.inner_text('body') and page.locator('.sheet-skill.is-expert .val').first.inner_text() == '+6'
         # the Reference page lists the same data
@@ -972,10 +1009,10 @@ def test_phone_and_tablet_pages_fit_the_screen_with_a_bottom_tab_bar(pw, shared_
     hero = dm.character(cid, 'Hero', dex_score=14); dm.character(cid, 'Ogre', is_npc='on')
     dm.post(f'/campaigns/{cid}/api/battle/add', json={'character_id': hero})
     r = dm.post(f'/campaigns/{cid}/maps/new', data={'name': 'Cave', 'blank_width': '800', 'blank_height': '600'})
-    mid = int(re.search(r'/maps/(\d+)', r.headers['Location']).group(1))
+    mid = pubid.pk('maps', r.headers['Location'])
     ctx = _touch_context(pw, dm, base, *size); page = ctx.new_page(); bad, errs = _collect(page)
     w, h = size
-    paths = ['/campaigns', f'/campaigns/{cid}/characters', f'/campaigns/{cid}/characters/{hero}', f'/campaigns/{cid}/characters/new',
+    paths = [f'/campaigns/{cid}/characters', f'/campaigns/{cid}/characters/{hero}', f'/campaigns/{cid}/characters/new',
              f'/campaigns/{cid}/factions', f'/campaigns/{cid}/battle', f'/campaigns/{cid}/maps', f'/campaigns/{cid}/maps/{mid}',
              f'/campaigns/{cid}/dice', f'/campaigns/{cid}/reference']
     for path in paths:
@@ -985,6 +1022,11 @@ def test_phone_and_tablet_pages_fit_the_screen_with_a_bottom_tab_bar(pw, shared_
         bar = page.locator('.sidebar-nav').bounding_box()
         assert bar and abs(bar['y'] + bar['height'] - h) <= 1 and bar['width'] >= w - 2, (path, bar)   # the tab bar sits on the bottom edge
         assert page.locator('.sidebar').bounding_box()['height'] < 90, path                          # a slim top bar, not a tall block
+    for path in ('/campaigns', '/account', '/library', '/reference', '/notifications'):                # outside a campaign: the site, no sidebar, still no sideways scroll
+        page.goto(base + path); page.wait_for_load_state('load'); page.wait_for_timeout(400)
+        sideways = page.evaluate('() => document.documentElement.scrollWidth - document.documentElement.clientWidth')
+        assert sideways <= 1, f'{path} scrolls sideways by {sideways}px at {w}px'
+        assert page.locator('.sidebar').count() == 0 and page.locator('.pub-header').is_visible(), path
     # every tab of the campaign is on screen at once and one tap goes there
     page.goto(base + f'/campaigns/{cid}/characters')
     tabs = page.locator('.sidebar-nav .nav-tab:visible')                                       # four tabs and a More button; the rest live in the More sheet
@@ -1004,7 +1046,7 @@ def test_phone_and_tablet_pages_fit_the_screen_with_a_bottom_tab_bar(pw, shared_
 def test_phone_map_touch_drag_moves_a_token_and_pinch_zooms(pw, shared_server):
     base = shared_server.url; dm = Api(base); cid = dm.campaign('Touch')
     r = dm.post(f'/campaigns/{cid}/maps/new', data={'name': 'Arena', 'blank_width': '1000', 'blank_height': '700'})
-    mid = int(re.search(r'/maps/(\d+)', r.headers['Location']).group(1))
+    mid = pubid.pk('maps', r.headers['Location'])
     api = f'/campaigns/{cid}/api/maps/{mid}'
     pin = dm.post(f'{api}/pins', json={'pin_type': 'prop', 'icon_key': 'skull', 'custom_name': 'Trap', 'x': 200, 'y': 200}).json()['id']
     ctx = _touch_context(pw, dm, base); page = ctx.new_page(); bad, errs = _collect(page)
@@ -1046,7 +1088,7 @@ def test_phone_map_touch_drag_moves_a_token_and_pinch_zooms(pw, shared_server):
 
 def _map_with_pin(dm, cid, character_id):
     r = dm.post(f'/campaigns/{cid}/maps/new', data={'name': 'Cave', 'blank_width': '1000', 'blank_height': '700'})
-    mid = int(re.search(r'/maps/(\d+)', r.headers['Location']).group(1))
+    mid = pubid.pk('maps', r.headers['Location'])
     dm.post(f'/campaigns/{cid}/api/maps/{mid}/pins', json={'pin_type': 'character', 'character_id': character_id, 'x': 300, 'y': 300})
     return mid
 
@@ -1096,9 +1138,9 @@ def test_phone_characters_battle_and_map_pages_are_compact(pw, shared_server):
     mid = _map_with_pin(dm, cid, ids[0])
     ctx = _touch_context(pw, dm, base, 390, 844); page = ctx.new_page(); bad, errs = _collect(page)
     # characters: one row of small buttons, a search that is a button until tapped
-    page.goto(base + f'/campaigns/{cid}/characters'); page.wait_for_load_state('load')
-    ys = {round(page.locator(s).first.bounding_box()['y']) for s in ('.page-actions a[href*="export"]', '.page-actions .import-label', '.page-actions .btn-primary')}
-    assert max(ys) - min(ys) <= 3, ys                                                                  # all three on one row
+    page.goto(base + f'/campaigns/{cid}/characters'); page.wait_for_load_state('load'); _settled(page)
+    ys = {round(page.locator(s).first.bounding_box()['y']) for s in ('.page-actions details.menu summary', '.page-actions .btn-primary')}
+    assert max(ys) - min(ys) <= 3, ys                                                                  # the primary button and the more menu share one row
     assert page.locator('#character-search').is_hidden() and page.locator('.search-bar').bounding_box()['width'] <= 44
     assert page.locator('.dossier-card').first.bounding_box()['y'] < 330, page.locator('.dossier-card').first.bounding_box()
     page.locator('[data-search-open]').tap(); playwright.expect(page.locator('#character-search')).to_be_visible()
@@ -1215,7 +1257,7 @@ def _swipe(page, x, y, dx, dy, steps=8):
 def test_phone_map_scrolls_the_page_from_empty_map_but_not_from_a_token(pw, shared_server):
     base = shared_server.url; dm = Api(base); cid = dm.campaign('Scrolly')
     r = dm.post(f'/campaigns/{cid}/maps/new', data={'name': 'Arena', 'blank_width': '1000', 'blank_height': '1400'})
-    mid = int(re.search(r'/maps/(\d+)', r.headers['Location']).group(1))
+    mid = pubid.pk('maps', r.headers['Location'])
     pin = dm.post(f'/campaigns/{cid}/api/maps/{mid}/pins', json={'pin_type': 'prop', 'icon_key': 'skull', 'custom_name': 'Trap', 'x': 300, 'y': 300}).json()['id']
     ctx = _touch_context(pw, dm, base, 390, 700); page = ctx.new_page(); bad, errs = _collect(page)
     page.goto(base + f'/campaigns/{cid}/maps/{mid}'); page.wait_for_load_state('load'); page.wait_for_timeout(800)
@@ -1261,7 +1303,7 @@ def test_monster_manual_in_the_battle_add_menu_brings_copies_into_the_fight(pw):
         page.locator('[data-monster-count]').fill('2')
         page.locator('.add-monster [data-ref-list] .ref-item', has_text='Goblin Warrior').click()
         playwright.expect(page.locator('.battle-row')).to_have_count(2)
-        playwright.expect(page.locator('.battle-name').first).to_contain_text('Goblin Warrior 1')
+        playwright.expect(page.locator('.battle-name').first).to_contain_text('Goblin Warrior #1')
         playwright.expect(page.locator('[data-monster-status]')).to_contain_text('Added 2 x Goblin Warrior')
         # ...and the Monsters tab of the Reference has the same button
         page.goto(base + f'/campaigns/{cid}/reference'); page.wait_for_load_state('load')
@@ -1282,9 +1324,10 @@ def test_roll_initiative_button_fills_in_every_row_and_fits_the_phone_header(pw,
         dm.post(f'/campaigns/{cid}/api/battle/add', json={'character_id': dm.character(cid, n, dex_score=20)})
     ctx = _touch_context(pw, dm, base, 390, 800); page = ctx.new_page(); bad, errs = _collect(page)
     page.goto(base + f'/campaigns/{cid}/battle'); page.wait_for_load_state('load'); page.wait_for_timeout(600)
-    ys = {round(page.locator(f'.battle-actions .btn:nth-child({i})').bounding_box()['y']) for i in (1, 2, 3, 4)}
+    ys = {round(page.locator(f'.battle-actions > :nth-child({i})').bounding_box()['y']) for i in (1, 2, 3, 4)}
     assert max(ys) - min(ys) <= 2, ys                                                  # four buttons on one row
-    page.locator('#roll-initiative-btn').tap(); page.wait_for_timeout(700)
+    page.locator('#roll-initiative-btn').tap()                                         # no hover on a phone: the first tap opens the choices
+    page.locator('[data-roll-scope=all]').tap(); page.wait_for_timeout(700)
     vals = [int(v) for v in page.locator('input[data-action="initiative"]').evaluate_all('els => els.map(e => e.value)')]
     assert len(vals) == 2 and all(6 <= v <= 25 for v in vals), vals
     assert not bad and not errs, (bad, errs)
@@ -1293,7 +1336,7 @@ def test_roll_initiative_button_fills_in_every_row_and_fits_the_phone_header(pw,
 def test_phone_shape_action_bubble_is_docked_bottom_centre_and_floats_on_desktop(pw, shared_server):
     base = shared_server.url; dm = Api(base); cid = dm.campaign('Bubble')
     r = dm.post(f'/campaigns/{cid}/maps/new', data={'name': 'Arena', 'blank_width': '1000', 'blank_height': '700'})
-    mid = int(re.search(r'/maps/(\d+)', r.headers['Location']).group(1))
+    mid = pubid.pk('maps', r.headers['Location'])
     dm.post(f'/campaigns/{cid}/api/maps/{mid}/drawings', json={'kind': 'rect', 'cx': 900, 'cy': 120, 'w': 160, 'h': 120, 'fill': True, 'data': {}})   # hard against the right edge
     ctx = _touch_context(pw, dm, base, 390, 800); page = ctx.new_page(); bad, errs = _collect(page)
     page.goto(base + f'/campaigns/{cid}/maps/{mid}'); page.wait_for_load_state('load'); page.wait_for_timeout(800)
@@ -1352,7 +1395,7 @@ def test_dm_hides_a_token_and_a_shape_from_players_in_the_browser(pw, shared_ser
     base = shared_server.url; dm = Api(base); cid = dm.campaign('Hidden')
     pl = Api(base); dm.add_member(cid, pl)
     r = dm.post(f'/campaigns/{cid}/maps/new', data={'name': 'Vault', 'blank_width': '1000', 'blank_height': '700'})
-    mid = int(re.search(r'/maps/(\d+)', r.headers['Location']).group(1))
+    mid = pubid.pk('maps', r.headers['Location'])
     api = f'/campaigns/{cid}/api/maps/{mid}'
     pin = dm.post(f'{api}/pins', json={'pin_type': 'prop', 'icon_key': 'skull', 'custom_name': 'Trap', 'x': 250, 'y': 250}).json()['id']
     shape = dm.post(f'{api}/drawings', json={'kind': 'rect', 'cx': 650, 'cy': 400, 'w': 200, 'h': 150, 'color': '#ff0000', 'fill': True, 'fill_opacity': 0.5, 'data': {}}).json()['id']
@@ -1405,7 +1448,7 @@ def test_phone_more_sheet_holds_the_extras_and_closes_every_way(pw, shared_serve
     assert page.locator('#more-sheet').is_hidden()
     page.click('#nav-more-btn'); page.wait_for_timeout(500)
     assert page.locator('#more-sheet').is_visible()
-    for text in ('Factions', 'Reference', 'View as player', 'Theme', 'Log out'):
+    for text in ('Factions', 'Compendium', 'View as player', 'Theme', 'Log out'):
         assert page.locator('#more-sheet').get_by_text(text).first.is_visible(), text
     box = page.locator('#more-sheet').bounding_box()
     assert box['y'] + box['height'] <= 844 + 1 and box['y'] > 150                  # a sheet, not a full page
@@ -1422,7 +1465,7 @@ def test_phone_more_sheet_holds_the_extras_and_closes_every_way(pw, shared_serve
     assert not [b for b in bad if b[0] >= 400], bad
     assert not errs, errs
     page.click('#nav-more-btn'); page.wait_for_timeout(500)
-    page.locator('#more-sheet').get_by_text('Reference').click(); page.wait_for_load_state('domcontentloaded')
+    page.locator('#more-sheet').get_by_text('Compendium').click(); page.wait_for_load_state('domcontentloaded')
     assert '/reference' in page.url
     ctx.close()
 
@@ -1432,7 +1475,7 @@ def test_map_bubble_scales_with_the_screen_and_rides_with_the_bars(pw, shared_se
     the bars slide away (like the full-screen button)."""
     base = shared_server.url; dm = Api(base); cid = dm.campaign('Scale')
     r = dm.post(f'/campaigns/{cid}/maps/new', data={'name': 'Hall', 'blank_width': '1000', 'blank_height': '700'})
-    mid = int(re.search(r'/maps/(\d+)', r.headers['Location']).group(1)); api = f'/campaigns/{cid}/api/maps/{mid}'
+    mid = pubid.pk('maps', r.headers['Location']); api = f'/campaigns/{cid}/api/maps/{mid}'
     pin = dm.post(f'{api}/pins', json={'pin_type': 'prop', 'icon_key': 'skull', 'x': 300, 'y': 300}).json()['id']
     shape = dm.post(f'{api}/drawings', json={'kind': 'rect', 'cx': 600, 'cy': 350, 'w': 200, 'h': 120, 'color': '#ff4040', 'fill': True, 'fill_opacity': 0.4, 'data': {}}).json()['id']
     k = {}
@@ -1512,14 +1555,15 @@ def test_reference_item_tables_render_as_real_tables_and_ability_modifiers_sit_c
         srv.stop(); api.shutdown()
 
 
-def test_the_three_typefaces_load_from_this_site(pw, shared_server):
+def test_the_two_typefaces_load_from_this_site(pw, shared_server):
     base = shared_server.url; dm = Api(base); cid = dm.campaign('Type')
     dm.character(cid, 'Hero')
     ctx = dm.context(pw, base); page = ctx.new_page(); bad, errs = _collect(page)
     hosts = set(); page.on('request', lambda r: hosts.add(r.url.split('/')[2]))
     page.goto(base + f'/campaigns/{cid}/characters'); page.wait_for_load_state('load'); page.wait_for_timeout(800)
     loaded = page.evaluate("async () => { await document.fonts.ready; return [...document.fonts].filter(f => f.status === 'loaded').map(f => f.family.replace(/\"/g, '')); }")
-    assert {'Inter', 'Fraunces', 'IBM Plex Mono'} <= set(loaded), loaded
+    assert {'Newsreader', 'Lato'} <= set(loaded), loaded
+    assert not {'Inter', 'Fraunces', 'IBM Plex Mono'} & set(loaded), loaded
     assert hosts == {base.split('/')[2]}, hosts                                                         # nothing but our own server
     assert not bad and not errs, (bad, errs)
     ctx.close()
@@ -1534,7 +1578,7 @@ def test_lightbox_turns_the_page_quickly_and_calms_down_for_reduced_motion(pw, s
         ctx = api.context(pw, base); page = ctx.new_page(); bad, errs = _collect(page)
         page.emulate_media(reduced_motion=reduced)
         page.goto(base + f'/campaigns/{cid}/characters/{char_id}'); page.wait_for_load_state('networkidle')
-        page.locator('.sheet-thumbs img[data-sheet-src]').nth(0).click(); page.click('#sheet-viewer-img')
+        page.click('#sheet-viewer-img')
         page.wait_for_selector('#image-lightbox:not([hidden])'); page.wait_for_timeout(500)
         assert page.evaluate("() => document.getElementById('lightbox-img').getAnimations().length") == 0     # opening is not a page turn
         before = page.locator('#lightbox-img').get_attribute('src')
@@ -1567,9 +1611,12 @@ def test_phone_map_toolbar_is_a_bottom_dock_that_tucks_away_sideways(pw, shared_
     assert box['y'] > 844 / 2 and box['y'] + box['height'] <= nav['y'] + 1, (box, nav)
     page.mouse.wheel(0, 400); page.wait_for_timeout(300)
     assert abs(tb.bounding_box()['y'] - box['y']) < 2                                                # fixed: does not scroll away
-    assert abs(box['x'] + box['width'] / 2 - 390 / 2) < 3, box                                        # closed: centred
+    fab0 = page.locator('.dice-fab').bounding_box()                                                  # closed: the dock and the dice button share one row, edge to edge
+    assert abs(box['x'] - 12) < 2 and box['x'] + box['width'] < fab0['x'] and abs(fab0['x'] + fab0['width'] - (390 - 12)) < 2, (box, fab0)
+    assert abs((box['y'] + box['height'] / 2) - (fab0['y'] + fab0['height'] / 2)) < 3, (box, fab0)
     redo = page.locator('#redo-btn').bounding_box(); zr = page.locator('#zoom-reset-btn').bounding_box()
-    assert zr['x'] - (redo['x'] + redo['width']) < 40, (redo, zr)                                      # no empty gap before Reset Zoom
+    rl = page.locator('[data-tool="ruler"]').bounding_box()                                            # the Ruler sits between Redo and Reset Zoom
+    assert rl['x'] - (redo['x'] + redo['width']) < 40 and zr['x'] - (rl['x'] + rl['width']) < 40, (redo, rl, zr)      # no empty gap before Reset Zoom
     page.locator('#map-toolbar-toggle').tap(); page.wait_for_timeout(500)
     tray = page.locator('[data-tool="eraser"]').bounding_box()
     assert tray['y'] < tb.bounding_box()['y'] + tb.bounding_box()['height'] and tb.bounding_box()['y'] + tb.bounding_box()['height'] <= nav['y'] + 1
@@ -1670,7 +1717,7 @@ def test_full_screen_choice_is_remembered_between_pages(pw, shared_server):
         page.evaluate("document.querySelector('.js-fullscreen').hidden = false; document.querySelector('.js-fullscreen').style.display = 'inline-flex'")
         btn = page.locator('.js-fullscreen').first
     btn.click(); page.wait_for_timeout(400)
-    assert page.evaluate("sessionStorage.getItem('ledger-fullscreen')") == '1'
+    assert page.evaluate("sessionStorage.getItem('oaken-fullscreen')") == '1'
     # a new page does not start in full screen (the browser does not allow that): a note appears and the first tap goes back in
     page.goto(base + f'/campaigns/{cid}/battle'); page.wait_for_load_state('load')
     playwright.expect(page.locator('.fs-resume')).to_be_visible()
@@ -1678,7 +1725,7 @@ def test_full_screen_choice_is_remembered_between_pages(pw, shared_server):
     assert page.evaluate("!!document.fullscreenElement"); assert page.locator('.fs-resume').count() == 0
     # leaving full screen yourself (Escape / the button) forgets it
     page.evaluate("document.exitFullscreen()"); page.wait_for_timeout(800)
-    assert page.evaluate("sessionStorage.getItem('ledger-fullscreen')") is None
+    assert page.evaluate("sessionStorage.getItem('oaken-fullscreen')") is None
     page.goto(base + f'/campaigns/{cid}/maps'); page.wait_for_load_state('load')
     assert page.locator('.fs-resume').count() == 0
     assert not errs, errs; ctx.close()
@@ -1759,6 +1806,7 @@ def test_dice_card_does_not_grow_when_a_die_is_picked(pw, shared_server):
         ctx = dm.context(pw, base); page = ctx.new_page(); page.set_viewport_size(size)
         page.goto(base + f'/campaigns/{cid}/dice'); page.wait_for_load_state('load'); page.wait_for_timeout(300)
         probe = "() => ['.dice-card', '#dice-tray', '#dice-formula', '#roll-btn'].map(s => Math.round(document.querySelector(s).getBoundingClientRect().top * 10) / 10)"
+        _settled(page)      # the page-enter slide would otherwise still be moving when "before" is measured
         before = page.evaluate(probe)
         assert page.evaluate("getComputedStyle(document.getElementById('clear-tray-btn')).visibility") == 'hidden'
         page.click('.die-selector[data-die="20"] .die-btn'); page.wait_for_timeout(300)
@@ -1793,3 +1841,211 @@ def test_battle_page_shows_turn_rank_and_gives_hit_and_heal_feedback(pw, shared_
     page.click('#sort-toggle [data-sort="group"]'); page.wait_for_timeout(300)
     assert page.locator('.battle-rank').count() == 0
     assert not errs, errs; ctx.close()
+
+
+@pytest.mark.parametrize('size', [(390, 844), (360, 640), (844, 390), (667, 375)])
+def test_phone_grid_settings_lightbox_fits_and_the_grid_drags_by_touch(pw, shared_server, size):
+    base = shared_server.url; dm = Api(base); cid = dm.campaign('Lightbox')
+    r = dm.post(f'/campaigns/{cid}/maps/new', data={'name': 'Hall', 'blank_width': '1000', 'blank_height': '700'})
+    mid = pubid.pk('maps', r.headers['Location'])
+    w, h = size
+    ctx = _touch_context(pw, dm, base, w, h); page = ctx.new_page(); bad, errs = _collect(page)
+    page.goto(base + f'/campaigns/{cid}/maps/{mid}'); page.wait_for_load_state('load'); page.wait_for_timeout(800)
+
+    def check_fits(label):
+        for sel in ('.map-setup-stack', '.map-setup-preview-box', '#setup-preview-canvas', '.map-setup-bar', '#setup-confirm-btn'):
+            box = page.locator(sel).bounding_box()
+            assert box and box['x'] >= -1 and box['y'] >= -1 and box['x'] + box['width'] <= w + 1 and box['y'] + box['height'] <= h + 1, (label, sel, box)
+        conf = page.locator('#setup-confirm-btn').bounding_box()
+        assert conf['height'] >= 40, (label, conf)                                    # a finger-sized Confirm
+        canvas = page.locator('#setup-preview-canvas').bounding_box()
+        assert canvas['width'] > 120 and canvas['height'] > 90, (label, canvas)       # the preview is still usable
+
+    check_fits('first open')
+    # dragging the preview with a finger moves the grid
+    box = page.locator('#setup-preview-canvas').bounding_box()
+    x, y = box['x'] + box['width'] / 2, box['y'] + box['height'] / 2
+    before = page.evaluate("() => document.getElementById('setup-preview-canvas').toDataURL()")
+    cdp = ctx.new_cdp_session(page)
+    cdp.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [{'x': x, 'y': y}]})
+    for i in range(1, 8):
+        cdp.send('Input.dispatchTouchEvent', {'type': 'touchMove', 'touchPoints': [{'x': x + i * 5, 'y': y + i * 3}]})
+    cdp.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
+    page.wait_for_timeout(200)
+    assert page.evaluate("() => document.getElementById('setup-preview-canvas').toDataURL()") != before
+    page.locator('#setup-confirm-btn').tap(); page.wait_for_timeout(500)
+    assert not page.locator('#map-setup-overlay').is_visible()
+    # reopened from the toolbar: same fit, now with the close button inside the screen
+    page.evaluate("() => document.getElementById('grid-settings-btn').click()"); page.wait_for_timeout(500)
+    check_fits('reopened')
+    close = page.locator('#setup-close-btn').bounding_box()
+    assert close and close['width'] >= 40 and 0 <= close['x'] and close['x'] + close['width'] <= w and 0 <= close['y'], close
+    page.locator('#setup-close-btn').tap(); page.wait_for_timeout(300)
+    assert not page.locator('#map-setup-overlay').is_visible()
+    assert not [b for b in bad if b[0] >= 400], bad
+    assert not errs, errs
+    ctx.close()
+
+
+def test_condition_chip_hover_shows_its_rule(pw, shared_server):
+    base = shared_server.url; dm = Api(base); cid = dm.campaign('RuleTip')
+    pid = dm.post(f'/campaigns/{cid}/api/battle/add', json={'character_id': dm.character(cid, 'Aria')}).json()[0]['id']
+    dm.post(f'/campaigns/{cid}/api/battle/{pid}/conditions', json={'conditions': ['prone'], 'custom_conditions': ['Hexed']})
+    dctx = dm.context(pw, base); dpage = dctx.new_page()
+    asked = []
+    def fake(route):
+        asked.append(route.request.url)
+        route.fulfill(status=200, content_type='application/json', body='{"title":"Prone","subtitle":"Condition","facts":[],"body":"Crawl only.\\nAttacks against you have <b>x</b>."}')
+    dpage.route('**/api/reference/entry**', fake)
+    dpage.goto(base + f'/campaigns/{cid}/battle'); dpage.wait_for_selector('.cond-chip')
+    dpage.hover('.cond-chip.cond-prone .cond-name'); dpage.wait_for_selector('#cond-rule-tip:not([hidden])')
+    tip = dpage.inner_text('#cond-rule-tip')
+    assert 'Prone' in tip and 'Crawl only.' in tip and '<b>x</b>' in tip            # shown as text, never parsed as html
+    assert dpage.locator('#cond-rule-tip b').count() == 0
+    assert 'kind=conditions' in asked[0] and 'conditions%2Fprone' in asked[0]
+    dpage.mouse.move(5, 5); dpage.wait_for_selector('#cond-rule-tip', state='hidden')
+    dpage.hover('.cond-chip.cond-custom .cond-name'); dpage.wait_for_timeout(600)       # custom conditions have no rule
+    assert dpage.locator('#cond-rule-tip').is_hidden() and len(asked) == 1
+
+
+def test_condition_picker_tiles_show_the_rule_too(pw, shared_server):
+    base = shared_server.url; dm = Api(base); cid = dm.campaign('PickerTip')
+    dm.post(f'/campaigns/{cid}/api/battle/add', json={'character_id': dm.character(cid, 'Aria')})
+    dctx = dm.context(pw, base); dpage = dctx.new_page()
+    dpage.route('**/api/reference/entry**', lambda route: route.fulfill(status=200, content_type='application/json', body='{"title":"Poisoned","subtitle":"Condition","facts":[],"body":"Disadvantage on attacks."}'))
+    dpage.goto(base + f'/campaigns/{cid}/battle'); dpage.click('.cond-add'); dpage.wait_for_selector('#conditions-modal:not([hidden])')
+    dpage.hover('#conditions-picker [data-cond="poisoned"]'); dpage.wait_for_selector('#cond-rule-tip:not([hidden])')
+    assert 'Disadvantage on attacks.' in dpage.inner_text('#cond-rule-tip')
+    tip = dpage.locator('#cond-rule-tip').bounding_box(); tile = dpage.locator('#conditions-picker [data-cond="poisoned"]').bounding_box()
+    assert tip['y'] + tip['height'] <= tile['y'] + 1 or tip['y'] >= tile['y'] + tile['height'] - 1      # beside the tile, not covering it
+    dpage.click('#conditions-picker [data-cond="poisoned"]')                                           # toggling still works and drops the tip
+    dpage.wait_for_selector('#conditions-picker [data-cond="poisoned"].active'); dpage.wait_for_selector('#cond-rule-tip', state='hidden')
+
+
+def test_dice_toasts_leave_after_a_few_seconds_even_if_the_tab_was_in_the_background(pw, shared_server):
+    base = shared_server.url
+    dm, pl = Api(base), Api(base); cid = dm.campaign('Toast timing')
+    dm.add_member(cid, pl)
+    pctx = pl.context(pw, base); ppage = pctx.new_page()
+    ppage.goto(base + f'/campaigns/{cid}/characters'); ppage.wait_for_load_state('networkidle'); time.sleep(0.8)
+    dm.post(f'/campaigns/{cid}/api/dice/roll', json={'dice': {'20': 1}, 'label': 'First'})
+    playwright.expect(ppage.locator('.dice-toast').first).to_contain_text('First', timeout=15000)
+    playwright.expect(ppage.locator('.dice-toast')).to_have_count(0, timeout=9000)       # gone by itself (5 s + a moment)
+    # a background tab has its timers throttled: pretend 20 s passed without a single timer firing, then come back
+    ppage.evaluate("window.__realNow = Date.now.bind(Date); window.__skew = 0; Date.now = () => window.__realNow() + window.__skew")
+    dm.post(f'/campaigns/{cid}/api/dice/roll', json={'dice': {'20': 1}, 'label': 'Second'})
+    playwright.expect(ppage.locator('.dice-toast').first).to_contain_text('Second', timeout=15000)
+    ppage.evaluate("window.__skew = 20000; document.dispatchEvent(new Event('visibilitychange'))")
+    playwright.expect(ppage.locator('.dice-toast')).to_have_count(0, timeout=1500)
+
+
+def test_battle_log_is_collapsible_small_and_live(pw, shared_server):
+    base = shared_server.url; dm = Api(base); pl = Api(base); cid = dm.campaign('LogUI')
+    dm.add_member(cid, pl)
+    pid = dm.post(f'/campaigns/{cid}/api/battle/add', json={'character_id': dm.character(cid, 'Aria')}).json()[0]['id']
+    dctx = dm.context(pw, base); dpage = dctx.new_page(); dbad, derrs = _collect(dpage)
+    pctx = pl.context(pw, base); ppage = pctx.new_page()
+    dpage.goto(base + f'/campaigns/{cid}/battle'); ppage.goto(base + f'/campaigns/{cid}/battle')
+    dpage.wait_for_selector('#battle-log:not([hidden])'); ppage.wait_for_selector('#battle-log:not([hidden])')
+    bar = dpage.locator('#battle-log-toggle')
+    assert bar.get_attribute('aria-expanded') == 'false'                             # starts closed: one slim bar
+    box = bar.bounding_box(); vh = dpage.viewport_size['height']
+    assert box['height'] < 48 and box['y'] + box['height'] > vh - 70                  # pinned to the bottom of the page
+    main_left = dpage.locator('#main-content').bounding_box()['x']
+    assert box['width'] < 460 and abs(box['x'] - (main_left + 32)) < 80               # short, and on the left (not full width)
+    fab = dpage.locator('.dice-fab').bounding_box()
+    assert abs((box['y'] + box['height'] / 2) - (fab['y'] + fab['height'] / 2)) <= 1.5   # the strip and the dice button share one centre line
+    dpage.set_viewport_size({'width': 390, 'height': 800}); dpage.wait_for_timeout(400)         # on a phone: same centre line, and the strip stops short of the dice button
+    box = bar.bounding_box(); fab = dpage.locator('.dice-fab').bounding_box()
+    assert abs((box['y'] + box['height'] / 2) - (fab['y'] + fab['height'] / 2)) <= 1.5 and box['x'] + box['width'] <= fab['x'] - 4
+    dpage.set_viewport_size({'width': 1280, 'height': 900}); dpage.wait_for_timeout(400)
+    toggle = dpage.locator('#sidebar-toggle-btn')
+    for _ in range(2):                                                                # closing and reopening the sidebar keeps it with the content
+        toggle.click(); dpage.wait_for_timeout(600)
+        ml = dpage.locator('#main-content').bounding_box()['x']
+        assert abs(bar.bounding_box()['x'] - (ml + 32)) < 80 and bar.bounding_box()['y'] + bar.bounding_box()['height'] > vh - 70
+    assert 'Aria joined the battle' in dpage.inner_text('#battle-log-latest')
+    assert dpage.locator('#battle-log-sheet').is_hidden()
+    bar.click()
+    playwright.expect(dpage.locator('#battle-log-sheet')).to_be_visible()
+    assert dpage.locator('#battle-log-list .bl-item').count() == 1
+    blur = lambda sel: dpage.locator(sel).evaluate('(el) => getComputedStyle(el).backdropFilter || getComputedStyle(el).webkitBackdropFilter')
+    sheet_bg = dpage.locator('#battle-log-sheet').evaluate('(el) => getComputedStyle(el).backgroundColor')
+    assert sheet_bg.startswith('rgb(') or sheet_bg.endswith(', 1)')                  # the card itself is solid paper (Oaken, no frosted glass)...
+    assert blur('#battle-log-backdrop') in ('none', '')                              # ...and the page behind is NOT blurred
+    assert dpage.locator('#battle-log-sheet').bounding_box()['y'] + dpage.locator('#battle-log-sheet').bounding_box()['height'] < dpage.locator('#battle-log-toggle').bounding_box()['y']   # floats above the bar
+    dm.post(f'/campaigns/{cid}/api/battle/{pid}/damage', json={'amount': 4})
+    playwright.expect(dpage.locator('#battle-log-list .bl-item').last).to_contain_text('Aria took', timeout=15000)       # newest at the bottom
+    playwright.expect(ppage.locator('#battle-log-list .bl-item').last).to_contain_text('Aria took', timeout=15000)   # live for the Player too
+    assert float(dpage.locator('#battle-log-list').evaluate('(el) => parseFloat(getComputedStyle(el).maxHeight)')) <= 140   # about six lines, then it scrolls
+    assert float(dpage.locator('#battle-log-list .bl-item').last.evaluate('(el) => parseFloat(getComputedStyle(el).fontSize)')) <= 12
+    dpage.keyboard.press('Escape')
+    assert bar.get_attribute('aria-expanded') == 'false'
+    bar.click(); dpage.mouse.click(20, 20)                                           # a click on the blurred page closes it too
+    assert bar.get_attribute('aria-expanded') == 'false'
+    dpage.reload(); dpage.wait_for_selector('#battle-log:not([hidden])')
+    assert dpage.locator('#battle-log-toggle').get_attribute('aria-expanded') == 'false'   # nothing is remembered: always starts closed
+    assert not dbad and not derrs
+
+
+def test_character_sheet_prints_without_the_app_chrome(pw, shared_server):
+    base = shared_server.url; dm = Api(base); cid = dm.campaign('PrintUI'); chid = dm.character(cid, 'Printable')
+    ctx = dm.context(pw, base); page = ctx.new_page()
+    page.goto(base + f'/campaigns/{cid}/characters/{chid}')
+    page.wait_for_selector('[data-print]', state='attached')
+    page.emulate_media(media='print')
+    assert not page.locator('.sidebar').is_visible() and not page.locator('[data-print]').is_visible()      # menus and buttons stay off the paper
+    assert page.locator('.cd-hero').is_visible()
+    assert page.evaluate("getComputedStyle(document.body).backgroundColor") == 'rgb(255, 255, 255)'
+
+
+def test_clicking_an_avatar_previews_it_without_leaving_the_page(pw, shared_server):
+    """Avatars open the lightbox: on the character page, the Characters list and the Overview party (where the avatar sits
+    inside a link and must not follow it); Enter opens it by keyboard; Escape closes it."""
+    base = shared_server.url; api = Api(base); cid = api.campaign('Avatars')
+    api.post(f'/campaigns/{cid}/characters/new', data={'name': 'Pictured', 'max_hp': '5'}, files={'avatar': ('a.png', png_bytes(200, 200), 'image/png')})
+    char_id = next(c['id'] for c in api.get(f'/campaigns/{cid}/api/characters').json() if c['name'] == 'Pictured')
+    ctx = api.context(pw, base); page = ctx.new_page(); bad, errs = _collect(page)
+    # character page: click, then keyboard
+    page.goto(base + f'/campaigns/{cid}/characters/{char_id}'); page.wait_for_load_state('networkidle')
+    page.click('.cd-avatar[data-lightbox-src]')
+    page.wait_for_selector('#image-lightbox:not([hidden])')
+    assert '/uploads/' in page.get_attribute('#lightbox-img', 'src')
+    page.keyboard.press('Escape'); page.wait_for_selector('#image-lightbox', state='hidden')
+    page.focus('.cd-avatar[data-lightbox-src]'); page.keyboard.press('Enter')
+    page.wait_for_selector('#image-lightbox:not([hidden])')
+    page.keyboard.press('Escape'); page.wait_for_selector('#image-lightbox', state='hidden')
+    # list: the card stays on the list
+    page.goto(base + f'/campaigns/{cid}/characters'); page.wait_for_load_state('networkidle')
+    page.click('.dossier-card .avatar-frame[data-lightbox-src]')
+    page.wait_for_selector('#image-lightbox:not([hidden])')
+    page.keyboard.press('Escape'); page.wait_for_selector('#image-lightbox', state='hidden')
+    # card: the name opens the character page
+    page.goto(base + f'/campaigns/{cid}/characters'); page.wait_for_load_state('networkidle')
+    page.click('.dossier-card .dossier-name-link')
+    page.wait_for_url(f'**/characters/{pubid.short("characters", char_id)}')
+    # Overview party: the whole tile, avatar included, opens the character page
+    page.goto(base + f'/campaigns/{cid}/home'); page.wait_for_load_state('networkidle')
+    assert page.locator('.home-pc .home-pc-avatar[data-lightbox-src]').count() == 0
+    page.click('.home-pc .home-pc-avatar')
+    page.wait_for_url(f'**/characters/{pubid.short("characters", char_id)}')
+    assert not bad and not errs, (bad, errs)
+
+
+def test_journal_search_filters_rows_and_hides_empty_months(pw, shared_server):
+    base = shared_server.url; dm = Api(base); cid = dm.campaign('Journal list')
+    for title, day in (('The bridge', '2026-09-03'), ('The ambush', '2026-09-20'), ('Market day', '2026-10-05'), ('Ruins', '2026-10-19')):
+        dm.post(f'/campaigns/{cid}/journal/new', data={'title': title, 'played_on': day, 'body': '["We played."]'})
+    ctx = dm.context(pw, base); page = ctx.new_page(); bad, errs = _collect(page)
+    page.goto(base + f'/campaigns/{cid}/journal'); page.wait_for_load_state('networkidle')
+    assert page.locator('.journal-row:visible').count() == 4 and '4 sessions' in page.inner_text('#journal-count')
+    page.fill('#journal-search', 'bridge')
+    assert page.locator('.journal-row:visible').count() == 1
+    assert page.locator('.journal-month:visible').count() == 1 and '1 of 4' in page.inner_text('#journal-count')
+    page.fill('#journal-search', 'zzz')
+    assert page.locator('#journal-no-matches').is_visible()
+    page.fill('#journal-search', '')
+    assert page.locator('.journal-row:visible').count() == 4
+    page.click('.journal-row >> nth=0 >> a[aria-label^="Edit"]')
+    page.wait_for_url('**/edit?from=list')
+    assert not bad and not errs, (bad, errs)

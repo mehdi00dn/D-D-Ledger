@@ -1,4 +1,5 @@
 import json, uuid
+import pubid
 import pytest
 from conftest import q
 
@@ -26,11 +27,11 @@ def test_only_dm_manages_groups(make_user):
     assert player.get(f'/campaigns/{cid}/factions/{gid}/edit').status_code == 403
     # Neither control renders for a Player: no New button on the list, no Edit link on the list or Details page.
     listing = player.get(f'/campaigns/{cid}/factions').data
-    assert b'New Faction' not in listing and b'>Edit<' not in listing
+    assert b'New faction' not in listing and b'>Edit<' not in listing
     assert f'/factions/{gid}/edit'.encode() not in player.get(f'/campaigns/{cid}/factions/{gid}').data
     # ...and the DM does get them (Edit now lives inside the Details view), so the checks above can actually fail.
     dm_listing = dm.get(f'/campaigns/{cid}/factions').data
-    assert b'New Faction' in dm_listing and b'Details' in dm_listing
+    assert b'New faction' in dm_listing and b'Details' in dm_listing
     assert f'/factions/{gid}/edit'.encode() in dm.get(f'/campaigns/{cid}/factions/{gid}').data
 
     # The DM can still do all of it.
@@ -79,7 +80,8 @@ def test_player_npc_detail_is_notes_only(make_user):
     for leaked in ('str_score', 'dex_score', 'con_score', 'int_score', 'wis_score', 'cha_score',
                    'max_hp', 'armor_class', 'notes', 'created_by'):
         assert leaked not in body
-    assert '77' not in r.data.decode() and '19' not in [str(v) for v in body.values()]
+    raw = r.data.decode().replace(dm.name, '')          # the maker's random username may contain digits like '77'
+    assert '77' not in raw and '19' not in [str(v) for v in body.values()]
 
     # Dossier page: notes visible, real numbers absent, fogged placeholders present.
     page = player.get(f'/campaigns/{cid}/characters/{npc}').data.decode()
@@ -268,7 +270,7 @@ def test_faction_details_lists_members_and_hides_edit_from_players(make_user):
     for who in (dm, player):
         page = who.get(f'/campaigns/{cid}/factions/{gid}').data.decode()
         assert 'Aldric' in page and 'Brute Orc' in page and 'Cyrene' not in page
-        assert f'/characters/{a}"' in page and '2 members' in page
+        assert f'/characters/%s"' % pubid.short('characters', a) in page and '2 members' in page
         # No stat block anywhere on the faction page (the NPC's numbers stay private).
         assert '8731' not in page and 'AC 29' not in page and '>29<' not in page
     # Edit is reachable from inside the details view for the DM only.
@@ -345,7 +347,7 @@ def test_faction_member_remove_button(make_user):
 
     # The DM gets an X per member; a Player gets none.
     page = dm.get(f'/campaigns/{cid}/factions/{gid}').data.decode()
-    assert page.count('faction-member-remove') == 2 and f'/factions/{gid}/members/{a}/remove' in page
+    assert page.count('faction-member-remove') == 2 and f'/factions/{gid}/members/%s/remove' % pubid.short('characters', a) in page
     assert 'faction-member-remove' not in player.get(f'/campaigns/{cid}/factions/{gid}').data.decode()
 
     # Removing one member ungroups only them, and lands back on the Details page.
