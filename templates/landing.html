@@ -454,12 +454,13 @@
           <div class="lp-stage" data-stage>
             <img class="lp-mapimg" src="{{ url_for('static', filename='assets/landing/goblin-camp-map.webp') }}" alt="" width="1300" height="650" loading="lazy" decoding="async">
             <div class="lp-grid" aria-hidden="true"></div>
-            <svg class="lp-shapes" viewBox="0 0 22 11" preserveAspectRatio="none" aria-hidden="true" focusable="false"></svg>
+            <svg class="lp-shapes" viewBox="0 0 22 11" preserveAspectRatio="none" role="group" aria-label="Shapes on the map" focusable="false"><rect class="lp-sel" x="0" y="0" width="0" height="0"/></svg>
             <div class="lp-fog-static" aria-hidden="true"></div>
             <canvas class="lp-fog" width="352" height="176" aria-hidden="true"></canvas>
             <svg class="lp-measure" viewBox="0 0 22 11" preserveAspectRatio="none" aria-hidden="true" focusable="false"><line class="lp-trail" x1="0" y1="0" x2="0" y2="0"/><line class="lp-ruler" x1="0" y1="0" x2="0" y2="0"/></svg>
             <div class="lp-ghost" hidden></div>
             <span class="lp-bubble" hidden></span>
+            <button type="button" class="lp-del" hidden aria-label="Delete the selected shape">{{ icon('trash-2') }}<span>Delete</span></button>
             <div class="lp-tokens">
               {%- for t in mapkit %}
               <button type="button" class="lp-tok lp-tok--{{ t.id }} lp-tok--{{ t.side }}" data-name="{{ t.name }}" data-x="{{ t.x }}" data-y="{{ t.y }}" aria-label="{{ t.name }}, token. Drag it, or use the arrow keys to move it one square.">

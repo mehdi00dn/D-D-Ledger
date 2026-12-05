@@ -36,9 +36,23 @@
 
 /* shapes: what a DM draws on the map, in the editor's own colours (a quarter of fill and a clear edge); they sit under the fog, so the fog hides them from a player too */
 .lp-shapes { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; pointer-events: none; }
+.lp-shapes .lp-s, .lp-shapes .lp-hit { pointer-events: none; }
 .lp-shapes .lp-s { fill-opacity: 0.25; stroke-width: 2.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
 .lp-shapes .lp-s--free { fill: none; stroke-width: 3.5; stroke-linecap: round; }
 .lp-shapes .lp-s.is-new { stroke-dasharray: 6 4; fill-opacity: 0.18; }
+.lp-shapes .lp-hit { fill: none; stroke: transparent; stroke-width: 16; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }       /* a wide invisible line on a freehand one, so it can be picked */
+/* with the Move tool in the DM's view a shape can be picked (a player has no business with the DM's drawings) */
+.lp-map-frame[data-tool="move"][data-view="dm"] .lp-shapes .lp-s { pointer-events: visiblePainted; cursor: pointer; }
+.lp-map-frame[data-tool="move"][data-view="dm"] .lp-shapes .lp-hit { pointer-events: stroke; cursor: pointer; }
+.lp-shapes [data-shape]:focus { outline: none; }
+.lp-sel { display: none; fill: rgba(255, 255, 255, 0.06); stroke: #fff; stroke-width: 1.5; stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.85)); pointer-events: none; }
+.lp-sel.is-on { display: block; }
+.lp-del { position: absolute; z-index: 7; display: inline-flex; align-items: center; gap: 7px; min-block-size: 36px; padding: 0 13px 0 10px; transform: translate(-100%, calc(-100% - 8px)); border: 0; border-radius: 11px; background: #8a372d; box-shadow: 0 8px 16px -6px rgba(0, 0, 0, 0.75), inset 0 0 0 1px rgba(255, 255, 255, 0.22); font: 600 12.5px/1 var(--font-body); color: #fbf6e9; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.lp-del[hidden] { display: none; }
+.lp-del.is-below { transform: translate(-100%, 8px); }
+.lp-del .icon { inline-size: 16px; block-size: 16px; }
+.lp-del:focus-visible { outline: 2px solid var(--oak-brass-300); outline-offset: 2px; }
+@media (hover: hover) { .lp-del:hover { background: #9b3f34; } }
 .lp-shapes .lp-s--free.is-new { stroke-dasharray: none; }
 
 /* the colour choice that opens under the tool bar while the shape tool is in hand */
@@ -129,6 +143,7 @@ html:not(.js) .lp-fog-static { display: block; }
   .lp-menu:not([hidden]), .lp-colors:not([hidden]) { animation: lp-menu 160ms var(--lp-ease); }
   .lp-sw { transition: box-shadow 160ms ease, border-color 160ms ease, transform 160ms var(--lp-ease); }
   .lp-sw:active, .lp-kind:active { transform: scale(0.92); }
+  .lp-del:not([hidden]) { animation: lp-menu 140ms var(--lp-ease); }
   .lp-kind { transition: background-color 160ms ease, box-shadow 160ms ease, color 160ms ease, transform 160ms var(--lp-ease); }
   .lp-range { animation: lp-menu 200ms var(--lp-ease); }
   @keyframes lp-menu { from { opacity: 0; } to { opacity: 1; } }
@@ -148,6 +163,7 @@ html:not(.js) .lp-fog-static { display: block; }
   .lp-tool { inline-size: 44px; block-size: 44px; }
   .lp-sw { inline-size: 32px; block-size: 32px; }
   .lp-kind { inline-size: 42px; block-size: 42px; }
+  .lp-del { min-block-size: 44px; }
 }
 
 /* the first position of each token (the squares of the tutorial's map; the centre of a square is .5) */

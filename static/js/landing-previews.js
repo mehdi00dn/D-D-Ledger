@@ -481,7 +481,7 @@
   // -- 04: the map.  The tutorial's map and grid (22 by 11 squares of 5 ft).  Move: drag a token (it follows the pointer and eases onto its square on release; the arrow keys move it one square);
   //    a click on a token opens a small menu: show its 30 ft range, hide it from players, lock it in place.  Measure: drag for a straight line read in squares and feet, to one decimal place, as the
   //    editor does.  Shape: pick one of four (rectangle, circle, cone, free draw) and a colour (the editor's eight) and draw it; the box shapes and the cone's point sit on the corners of the squares,
-  //    and each says how big it is in squares and feet.  Reveal and Cover: paint the fog away or back.  The DM sees through the fog; in a player's view whatever is in it (or hidden) disappears.  The fog is a small canvas
+  //    and each says how big it is in squares and feet.  With the Move tool a click on a shape selects it (a dashed box and a Delete button; Delete or Backspace works too).  Reveal and Cover: paint the fog away or back.  The DM sees through the fog; in a player's view whatever is in it (or hidden) disappears.  The fog is a small canvas
   //    (16px a square) in the editor's own colour. --
   pieces.map = function (root) {
     var CW = 22, CH = 11, FEET = 5, PX = 16, SPEED = 6;
@@ -494,12 +494,12 @@
     var menu = $$('.lp-menu', root)[0], menuTitle = $$('[data-menu-title]', root)[0], menuItems = $$('.lp-menu-item', root);
     var hint = $$('[data-hint]', root)[0];
     var readout = $$('[data-readout-text]', root)[0];
-    var shapes = $$('.lp-shapes', root)[0], colors = $$('.lp-colors', root)[0], swatches = $$('.lp-sw', root), kinds = $$('.lp-kind', root);
+    var shapes = $$('.lp-shapes', root)[0], selBox = $$('.lp-sel', root)[0], delBtn = $$('.lp-del', root)[0], colors = $$('.lp-colors', root)[0], swatches = $$('.lp-sw', root), kinds = $$('.lp-kind', root);
     var tools = $$('.lp-tool[data-tool]', root);
     var shapeBtn = tools.filter(function (t) { return t.getAttribute('data-tool') === 'shape'; })[0];
     var viewBtn = $$('[data-view-toggle]', root)[0];
     var tokens = $$('.lp-tok', root).map(function (el) { return { el: el, name: el.getAttribute('data-name'), x: parseFloat(el.getAttribute('data-x')), y: parseFloat(el.getAttribute('data-y')), hidden: false, locked: false }; });
-    var tool = 'move', drag = null, frame = 0, suppress = false, menuTok = null, rangeTok = null, shapeColor = '#c9a24b', kind = 'rect', made = [];
+    var tool = 'move', drag = null, frame = 0, suppress = false, menuTok = null, rangeTok = null, shapeColor = '#c9a24b', kind = 'rect', made = [], sel = null;
     var idle = { move: 'Pick Measure, then drag across the map.', measure: 'Drag across the map to measure.',  reveal: 'Drag over the fog to reveal what is under it.', cover: 'Drag to cover the map with fog again.' };
 
     var draws = { rect: 'Rectangle: drag across the map to draw one.', circle: 'Circle: drag out from where it starts to set its size.', cone: 'Cone: press at its point and drag out for its reach and direction.', free: 'Free draw: drag across the map.' };
@@ -594,6 +594,7 @@
     function openMenu(t, byKey) {
       if (!menu) return;
       quiet();
+      deselect();
       menuTok = t;
       if (menuTitle) menuTitle.textContent = t.name;
       menuItems.forEach(function (it) {
@@ -683,6 +684,7 @@
       root.setAttribute('data-tool', name);
       tools.forEach(function (t) { var on = t.getAttribute('data-tool') === name; t.setAttribute('aria-checked', on ? 'true' : 'false'); t.tabIndex = on ? 0 : -1; if (on && focus) t.focus(); });
       if (name !== 'measure') hideMeasure();
+      if (name !== 'move') deselect();
       if (brush && name !== 'reveal' && name !== 'cover') brush.hidden = true;
       closeMenu();
       if (name === 'shape') openColors(); else closeColors();
@@ -703,6 +705,7 @@
       root.setAttribute('data-view', on ? 'player' : 'dm');
       closeMenu();
       closeColors();
+      deselect();
       say(on ? 'A player\u2019s view: what is in the fog, or hidden, disappears.' : 'The DM\u2019s view: you see through the fog.');
       quiet();
     });
@@ -810,6 +813,48 @@
         later();
       }
     });
+    // ---- selecting a shape (Move tool): a dashed box and a Delete button; Delete or Backspace works too, as in the editor ----
+    function deselect() {
+      sel = null;
+      if (selBox) selBox.classList.remove('is-on');
+      if (delBtn) delBtn.hidden = true;
+    }
+    function select(node) {
+      if (!node || !selBox || !delBtn) return;
+      sel = node;
+      closeMenu();
+      var b = node.getBBox(), pad = 0.12;
+      selBox.setAttribute('x', b.x - pad); selBox.setAttribute('y', b.y - pad); selBox.setAttribute('width', b.width + pad * 2); selBox.setAttribute('height', b.height + pad * 2);
+      selBox.classList.add('is-on');
+      delBtn.hidden = false;
+      var below = b.y < 1.6;
+      delBtn.classList.toggle('is-below', below);
+      at(delBtn, { x: clamp(b.x + b.width + pad, 3, CW), y: below ? b.y + b.height + pad : b.y - pad });
+    }
+    function removeShape(node) {
+      if (!node) return;
+      var i = made.indexOf(node);
+      if (i >= 0) made.splice(i, 1);
+      if (node === sel) deselect();
+      if (node.parentNode) node.parentNode.removeChild(node);
+    }
+    if (shapes) shapes.addEventListener('click', function (e) {
+      if (tool !== 'move' || !e.target.closest) return;
+      var node = e.target.closest('[data-shape]');
+      if (node) { quiet(); select(node); try { node.focus({ preventScroll: true }); } catch (err) { /* not focusable here */ } }
+    });
+    if (delBtn) delBtn.addEventListener('click', function () {
+      var node = sel;
+      if (!node) return;
+      var what = node.getAttribute('data-shape');
+      removeShape(node);
+      say({ rect: 'Rectangle', circle: 'Circle', cone: 'Cone', free: 'Free draw' }[what] + ' deleted.');
+      if (tools[0]) tools[0].focus();
+    });
+    stage.addEventListener('pointerdown', function (e) {                // a press on bare map lets go of the selection
+      if (sel && tool === 'move' && e.target.closest && !e.target.closest('[data-shape], .lp-del')) deselect();
+    });
+
     // ---- shapes: the editor's four, drawn the way it draws them (a box from corner to corner, an oval in a box, a 60 degree wedge from its point, a freehand line) ----
     function ns(tag) { return document.createElementNS('http://www.w3.org/2000/svg', tag); }
     function corner(p) { return { x: Math.round(p.x), y: Math.round(p.y) }; }        // the nearest corner of the squares
@@ -820,8 +865,11 @@
       el.setAttribute('class', 'lp-s lp-s--' + k + ' is-new');
       el.setAttribute('stroke', shapeColor);
       el.setAttribute('fill', k === 'free' ? 'none' : shapeColor);
-      shapes.appendChild(el);
-      var d = { kind: 'shape', shape: k, id: id, el: el, s: k === 'free' ? p : (k === 'cone' ? corner(p) : corner(p)), pts: [p], w: 0, h: 0, side: 0, reach: 1 };
+      var root_ = el, hit = null;
+      if (k === 'free') { root_ = ns('g'); hit = ns('polyline'); hit.setAttribute('class', 'lp-hit'); root_.appendChild(hit); root_.appendChild(el); }
+      root_.setAttribute('data-shape', k);
+      shapes.appendChild(root_);
+      var d = { kind: 'shape', shape: k, id: id, el: el, root: root_, hit: hit, s: k === 'free' ? p : (k === 'cone' ? corner(p) : corner(p)), pts: [p], w: 0, h: 0, side: 0, reach: 1 };
       growShape(d, p);
       return d;
     }
@@ -844,7 +892,9 @@
       } else {
         var last = d.pts[d.pts.length - 1];
         if ((p.x - last.x) * (p.x - last.x) + (p.y - last.y) * (p.y - last.y) > 0.0036) d.pts.push(p);
-        el.setAttribute('points', d.pts.map(function (q2) { return n3(q2.x) + ',' + n3(q2.y); }).join(' '));
+        var pts = d.pts.map(function (q2) { return n3(q2.x) + ',' + n3(q2.y); }).join(' ');
+        el.setAttribute('points', pts);
+        if (d.hit) d.hit.setAttribute('points', pts);
       }
     }
     function finishShape(d) {                                  // a bare click still makes something: a square, a one-square circle, a dot
@@ -858,13 +908,20 @@
       } else if (d.shape === 'cone') {
         msg = 'Cone: ' + squares(d.reach) + ' long \u00b7 ' + (d.reach * FEET) + ' ft, 60\u00b0 wide.';
       } else {
-        if (d.pts.length < 2) d.el.setAttribute('points', n3(d.pts[0].x) + ',' + n3(d.pts[0].y) + ' ' + n3(d.pts[0].x + 0.001) + ',' + n3(d.pts[0].y));
+        if (d.pts.length < 2) {
+          var dot = n3(d.pts[0].x) + ',' + n3(d.pts[0].y) + ' ' + n3(d.pts[0].x + 0.001) + ',' + n3(d.pts[0].y);
+          d.el.setAttribute('points', dot); if (d.hit) d.hit.setAttribute('points', dot);
+        }
         msg = 'Free draw: done.';
       }
       d.el.setAttribute('class', 'lp-s lp-s--' + d.shape);
-      made.push(d.el);
-      if (made.length > 10) { var old = made.shift(); if (old.parentNode) old.parentNode.removeChild(old); }
-      say(msg);
+      var what = { rect: 'Rectangle', circle: 'Circle', cone: 'Cone', free: 'Free draw' }[d.shape];
+      d.root.setAttribute('role', 'button'); d.root.setAttribute('tabindex', '0');
+      d.root.setAttribute('aria-label', what + '. Press Delete to remove it.');
+      d.root.addEventListener('focus', function () { select(d.root); });
+      made.push(d.root);
+      if (made.length > 10) { var old = made.shift(); if (old === sel) deselect(); if (old.parentNode) old.parentNode.removeChild(old); }
+      say(msg + ' Use Move to select it.');
     }
     function lift(e) {
       if (!drag || drag.kind === 'token' || drag.id !== e.pointerId) return;
@@ -878,14 +935,16 @@
     stage.addEventListener('pointercancel', lift);
     stage.addEventListener('pointerleave', function () { if (brush && !drag) brush.hidden = true; });
     root.addEventListener('keydown', function (e) {
-      if ((e.key === 'Delete' || e.key === 'Backspace') && tool === 'shape' && made.length) {
+      if ((e.key === 'Delete' || e.key === 'Backspace') && (sel || (tool === 'shape' && made.length))) {
         e.preventDefault();
-        var last = made.pop();
-        if (last.parentNode) last.parentNode.removeChild(last);
-        say('The last shape is gone.');
+        var gone = sel || made[made.length - 1], kindName = { rect: 'Rectangle', circle: 'Circle', cone: 'Cone', free: 'Free draw' }[gone.getAttribute('data-shape')];
+        removeShape(gone);
+        say(kindName + ' deleted.');
+        if (tool === 'move' && tools[0]) tools[0].focus();
         return;
       }
       if (e.key !== 'Escape') return;
+      if (sel) { deselect(); say(idle[tool]); return; }
       if (menu && !menu.hidden) { closeMenu(true); return; }
       if (colors && !colors.hidden) { closeColors(); if (shapeBtn) shapeBtn.focus(); return; }
       hideMeasure(); say(idle[tool]);

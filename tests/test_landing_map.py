@@ -38,11 +38,13 @@ def test_the_map_preview_is_a_working_editor_in_miniature(visitor):
     assert re.findall(r'data-kind="(\w+)"', popover) == ['rect', 'circle', 'cone', 'free']
     assert re.findall(r'data-color="(#[0-9a-f]{6})"', popover) == ['#c9a24b', '#e63946', '#5f9174', '#4d7ea8', '#8e6bb0', '#8a5a34', '#f2f2f2', '#1a1a1a']
     assert popover.count('role="radio"') == 12 and popover.count('aria-checked="true"') == 2
-    assert 'class="lp-shapes"' in frame
+    assert 'class="lp-shapes"' in frame and 'class="lp-sel"' in frame                                                 # shapes can be picked: a dashed box and a Delete button
+    assert re.search(r'<button type="button" class="lp-del" hidden aria-label="Delete the selected shape">', frame)
     css = (ROOT / 'static/css/landing-map.css').read_text(encoding='utf-8')
     assert re.search(r'\.lp-mapbar \{[^}]*justify-content: center', css)                                                # centred
     assert re.search(r'\.lp-mapbar \{[^}]*z-index: 6', css)                                                            # above the map, so a tip under a button is not painted over
-    assert 'is-fogged .lp-tok-hid' not in css and '.is-dmonly .lp-tok-hid' in css                                      # the mark is for a token the DM hid, not for one that is only in the fog
+    assert 'is-fogged .lp-tok-hid' not in css and '.is-dmonly .lp-tok-hid' in css
+    assert re.search(r'data-tool="move"\]\[data-view="dm"\] \.lp-shapes \.lp-s \{ pointer-events: visiblePainted', css)           # a shape can be picked with Move in the DM\'s view, and not otherwise                                      # the mark is for a token the DM hid, not for one that is only in the fog
     # the grid and the squares: 22 by 11, so the fog canvas, the measure and the tokens share one coordinate system
     assert 'viewBox="0 0 22 11"' in frame and 'width="352" height="176"' in frame
     toks = re.findall(r'<button type="button" class="lp-tok lp-tok--(\w+) lp-tok--(party|goblins)" data-name="([^"]+)" data-x="([\d.]+)" data-y="([\d.]+)"', frame)
@@ -70,10 +72,12 @@ def test_the_map_preview_uses_the_map_editors_own_icons_and_fog_colour(visitor):
             assert f"icon('{name}'" in editor or name == 'user', name                                                      # the editor really uses it
     paths = set(re.findall(r'\bd="([^"]+)"', frame[frame.index('<header class="lp-mapbar'):frame.index('<div class="lp-stagewrap')]))
     assert paths and all(p in icons for p in paths)                                                                       # every icon path on the tool bar is the app's
+    dele = frame[frame.index('<button type="button" class="lp-del"'):frame.index('</button>', frame.index('class="lp-del"'))]
+    assert set(re.findall(r'\bd="([^"]+)"', dele)) and all(p in icons for p in re.findall(r'\bd="([^"]+)"', dele))        # the delete icon is the app's trash-2
     menu_paths = set(re.findall(r'\bd="([^"]+)"', frame[frame.index('<div class="lp-menu"'):frame.index('<p class="lp-hint"')]))
     assert menu_paths and all(p in icons for p in menu_paths)
     js = visitor.get('/static/js/landing-previews.js').data.decode()
-    assert 'pieces.map' in js and '205,209,215' in js and 'startShape' in js and 'finishShape' in js                       # the editor's fog colour, rgb(205, 209, 215); and its shapes
+    assert 'pieces.map' in js and '205,209,215' in js and 'startShape' in js and 'finishShape' in js and 'removeShape' in js and 'deselect' in js                       # the editor's fog colour, rgb(205, 209, 215); and its shapes
     editor_css = ''.join((ROOT / 'static/css' / f).read_text(encoding='utf-8') for f in ('style.css',) if (ROOT / 'static/css' / f).exists())
     assert '205, 209, 215' in editor_css or '205,209,215' in editor_css
 
