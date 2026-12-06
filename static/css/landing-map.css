@@ -62,11 +62,11 @@
 .lp-kinds, .lp-swatches { display: flex; align-items: center; gap: 6px; }
 .lp-swatches { gap: 8px; }
 .lp-colors .lp-sep { align-self: stretch; margin-block: 2px; }
-.lp-kind { display: grid; place-items: center; inline-size: 38px; block-size: 38px; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--oak-parchment-200); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
-.lp-kind .icon { inline-size: 20px; block-size: 20px; }
-.lp-kind[aria-checked="true"] { background: rgba(210, 181, 116, 0.2); box-shadow: inset 0 0 0 1px var(--oak-brass-300); color: var(--oak-brass-300); }
-.lp-kind:focus-visible { outline: 2px solid var(--oak-brass-300); outline-offset: 2px; }
-@media (hover: hover) { .lp-kind[aria-checked="false"]:hover { background: rgba(237, 228, 207, 0.1); color: var(--oak-parchment-50); } }
+.lp-shape-kind { display: grid; place-items: center; inline-size: 38px; block-size: 38px; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--oak-parchment-200); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.lp-shape-kind .icon { inline-size: 20px; block-size: 20px; }
+.lp-shape-kind[aria-checked="true"] { background: rgba(210, 181, 116, 0.2); box-shadow: inset 0 0 0 1px var(--oak-brass-300); color: var(--oak-brass-300); }
+.lp-shape-kind:focus-visible { outline: 2px solid var(--oak-brass-300); outline-offset: 2px; }
+@media (hover: hover) { .lp-shape-kind[aria-checked="false"]:hover { background: rgba(237, 228, 207, 0.1); color: var(--oak-parchment-50); } }
 .lp-sw { inline-size: 28px; block-size: 28px; padding: 0; border: 2px solid rgba(255, 255, 255, 0.28); border-radius: 50%; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 .lp-sw[aria-checked="true"] { border-color: #fff; box-shadow: 0 0 0 2px var(--oak-charcoal-700), 0 0 0 4px var(--oak-brass-300); }
 .lp-sw:focus-visible { outline: 2px solid var(--oak-brass-300); outline-offset: 3px; }
@@ -142,9 +142,9 @@ html:not(.js) .lp-fog-static { display: block; }
   .lp-tool::after { transition: opacity 140ms ease, visibility 140ms; }
   .lp-menu:not([hidden]), .lp-colors:not([hidden]) { animation: lp-menu 160ms var(--lp-ease); }
   .lp-sw { transition: box-shadow 160ms ease, border-color 160ms ease, transform 160ms var(--lp-ease); }
-  .lp-sw:active, .lp-kind:active { transform: scale(0.92); }
+  .lp-sw:active, .lp-shape-kind:active { transform: scale(0.92); }
   .lp-del:not([hidden]) { animation: lp-menu 140ms var(--lp-ease); }
-  .lp-kind { transition: background-color 160ms ease, box-shadow 160ms ease, color 160ms ease, transform 160ms var(--lp-ease); }
+  .lp-shape-kind { transition: background-color 160ms ease, box-shadow 160ms ease, color 160ms ease, transform 160ms var(--lp-ease); }
   .lp-range { animation: lp-menu 200ms var(--lp-ease); }
   @keyframes lp-menu { from { opacity: 0; } to { opacity: 1; } }
   .lp-fog { transition: opacity 280ms ease; }
@@ -162,7 +162,7 @@ html:not(.js) .lp-fog-static { display: block; }
   .lp-mapmeta b, .lp-mapmeta span:not(.lp-credit) { display: none; }           /* the credit for the map stays */
   .lp-tool { inline-size: 44px; block-size: 44px; }
   .lp-sw { inline-size: 32px; block-size: 32px; }
-  .lp-kind { inline-size: 42px; block-size: 42px; }
+  .lp-shape-kind { inline-size: 42px; block-size: 42px; }
   .lp-del { min-block-size: 44px; }
 }
 

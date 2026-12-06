@@ -41,6 +41,7 @@ def test_the_map_preview_is_a_working_editor_in_miniature(visitor):
     assert 'class="lp-shapes"' in frame and 'class="lp-sel"' in frame                                                 # shapes can be picked: a dashed box and a Delete button
     assert re.search(r'<button type="button" class="lp-del" hidden aria-label="Delete the selected shape">', frame)
     css = (ROOT / 'static/css/landing-map.css').read_text(encoding='utf-8')
+    assert not re.search(r'\.lp-kind(?![\w-])', css)                                                                      # the sheet's Player / NPC tag owns .lp-kind; the shape buttons are .lp-shape-kind
     assert re.search(r'\.lp-mapbar \{[^}]*justify-content: center', css)                                                # centred
     assert re.search(r'\.lp-mapbar \{[^}]*z-index: 6', css)                                                            # above the map, so a tip under a button is not painted over
     assert 'is-fogged .lp-tok-hid' not in css and '.is-dmonly .lp-tok-hid' in css

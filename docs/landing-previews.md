@@ -47,7 +47,7 @@ transform, opacity and colour only, ease-out, off under reduced motion); picking
 Section 02 has two placeholders, so it is built as **two parts that talk to each other**: the sheet (IMG-03, paper) and the library it was taken from (IMG-04, dark). They sit in `.shot-stack.lp-pair`
 and are two separate frames with their own `data-lp` (`sheet`, `shelf`); the shelf finds the sheet through the shared `.shot-stack`, so neither needs the other to render.
 
-**IMG-03, the sheet.** A dossier on paper: a large portrait that melts into the page, name, class icon · Level 1, a Player or NPC tag, HP / AC / speed plaques, and three tabs (Abilities, Attacks, Notes) with a brass line that slides under them.
+**IMG-03, the sheet.** A dossier on paper: the picked character's **whole art** (for the four players, their additional image from the tutorial export, 3 to 4, `<name>-full.webp` at 600 by 800; the goblins have none, so theirs is their whole avatar, `<name>-sheet.webp`, uncropped), multiplied onto the paper and faded at its edges so it sits on the page instead of in a box, name, class icon · Level 1, a Player or NPC tag, HP / AC / speed plaques, and three tabs (Abilities, Attacks, Notes) with a brass line that slides under them.
 Abilities are six real buttons (modifier large, score small); Attacks have a *to hit* and a *damage* button each; Notes show the character's line and a note. Anything you tap **rolls into the dice tray** at the bottom:
 a d20 plus the modifier (the total tumbles through a few numbers first, `aria-busy` keeps a screen reader from reading the tumble), damage is parsed from its dice (`1d8+3`), a natural 20 or 1 is flagged. Reduced motion: the roll lands at once.
 The tab you pick is kept when you open someone else. The six sheets share one grid cell, so the card never changes size. An NPC's notes are the tutorial's DM stat block lines and carry the *Hidden from players* tag, as in the app.
@@ -55,6 +55,6 @@ The tab you pick is kept when you open someone else. The six sheets share one gr
 **IMG-04, the library.** "Your characters": six selectable cards (a radio group, arrows/Home/End), a Player / NPC filter, and a round button on each card that puts the character in or out of The Ashen Road (the four players start in it,
 the goblins are not). Picking a card opens that character in the sheet above. The filter hides cards (the first visible one is picked if the picked card is filtered out) and the count and the footer follow.
 
-Data is the tutorial export's: the six people, their real numbers, attacks and skills (`roster` at the top of `landing.html`). Assets added: `<name>-sheet.webp` (360px, the sheet portrait, six of them) and the two goblins' round portraits.
+Data is the tutorial export's: the six people, their real numbers, attacks and skills (`roster` at the top of `landing.html`). Assets added: `<name>-full.webp` (600 by 800, the four players), `<name>-sheet.webp` (360px, the goblins' avatars) and the two goblins' round portraits.
 Motion is the same as section 01: transform, opacity and colour, 120 to 300ms, off under reduced motion; the tumble is a short rotation of the die and five number changes.
-Below 560px (the frame) the sheet's portrait narrows and the shelf is three cards across; below 400px the portrait becomes a banner above the name.
+Below 560px (the frame) the art column narrows and the shelf is three cards across; below 400px the art becomes a taller banner above the name (300px for a player's whole figure, so none of it is cropped).

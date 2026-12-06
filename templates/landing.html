@@ -257,7 +257,11 @@
         <div class="lp-sheets lp-rise lp-rise-1">
           {%- for c in roster %}
           <article class="o-paper lp-sheet{% if not loop.first %} is-off{% endif %}" id="lp-sheet-{{ c.id }}" data-sheet aria-label="{{ c.name }}">
-            <span class="lp-sheet-art"><img src="{{ url_for('static', filename='assets/landing/' ~ c.img ~ '-sheet.webp') }}" alt="" width="360" height="360" loading="lazy" decoding="async"></span>
+            {%- if c.kind == 'pc' %}
+            <span class="lp-sheet-art lp-sheet-art--full"><img src="{{ url_for('static', filename='assets/landing/' ~ c.img ~ '-full.webp') }}" alt="" width="600" height="800" loading="lazy" decoding="async"></span>
+            {%- else %}
+            <span class="lp-sheet-art lp-sheet-art--full lp-sheet-art--square"><img src="{{ url_for('static', filename='assets/landing/' ~ c.img ~ '-sheet.webp') }}" alt="" width="360" height="360" loading="lazy" decoding="async"></span>
+            {%- endif %}
             <div class="lp-sheet-body">
               <header class="lp-sheet-head">
                 <p class="lp-sheet-name">{{ c.name }}</p>
@@ -436,10 +440,10 @@
           <span class="lp-sep" aria-hidden="true"></span>
           <div class="lp-colors" role="group" aria-label="Shape options" hidden>
             <div class="lp-kinds" role="radiogroup" aria-label="Shape">
-              <button type="button" class="lp-kind" role="radio" aria-checked="true" tabindex="0" data-kind="rect" aria-label="Rectangle" title="Rectangle">{{ icon('rect-tool') }}</button>
-              <button type="button" class="lp-kind" role="radio" aria-checked="false" tabindex="-1" data-kind="circle" aria-label="Circle" title="Circle">{{ icon('oval-tool') }}</button>
-              <button type="button" class="lp-kind" role="radio" aria-checked="false" tabindex="-1" data-kind="cone" aria-label="Cone" title="Cone: drag out from its point">{{ icon('angle-tool') }}</button>
-              <button type="button" class="lp-kind" role="radio" aria-checked="false" tabindex="-1" data-kind="free" aria-label="Free draw" title="Free draw">{{ icon('pen-tool') }}</button>
+              <button type="button" class="lp-shape-kind" role="radio" aria-checked="true" tabindex="0" data-kind="rect" aria-label="Rectangle" title="Rectangle">{{ icon('rect-tool') }}</button>
+              <button type="button" class="lp-shape-kind" role="radio" aria-checked="false" tabindex="-1" data-kind="circle" aria-label="Circle" title="Circle">{{ icon('oval-tool') }}</button>
+              <button type="button" class="lp-shape-kind" role="radio" aria-checked="false" tabindex="-1" data-kind="cone" aria-label="Cone" title="Cone: drag out from its point">{{ icon('angle-tool') }}</button>
+              <button type="button" class="lp-shape-kind" role="radio" aria-checked="false" tabindex="-1" data-kind="free" aria-label="Free draw" title="Free draw">{{ icon('pen-tool') }}</button>
             </div>
             <span class="lp-sep" aria-hidden="true"></span>
             <div class="lp-swatches" role="radiogroup" aria-label="Shape colour">

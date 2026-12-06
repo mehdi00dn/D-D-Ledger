@@ -494,7 +494,7 @@
     var menu = $$('.lp-menu', root)[0], menuTitle = $$('[data-menu-title]', root)[0], menuItems = $$('.lp-menu-item', root);
     var hint = $$('[data-hint]', root)[0];
     var readout = $$('[data-readout-text]', root)[0];
-    var shapes = $$('.lp-shapes', root)[0], selBox = $$('.lp-sel', root)[0], delBtn = $$('.lp-del', root)[0], colors = $$('.lp-colors', root)[0], swatches = $$('.lp-sw', root), kinds = $$('.lp-kind', root);
+    var shapes = $$('.lp-shapes', root)[0], selBox = $$('.lp-sel', root)[0], delBtn = $$('.lp-del', root)[0], colors = $$('.lp-colors', root)[0], swatches = $$('.lp-sw', root), kinds = $$('.lp-shape-kind', root);
     var tools = $$('.lp-tool[data-tool]', root);
     var shapeBtn = tools.filter(function (t) { return t.getAttribute('data-tool') === 'shape'; })[0];
     var viewBtn = $$('[data-view-toggle]', root)[0];
