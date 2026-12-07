@@ -147,15 +147,7 @@
 .lp-sheets { display: grid; }                                   /* the six sheets share one cell, so the card never changes size when you open another */
 .lp-sheet { grid-area: 1 / 1; display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1fr); border: 0; border-radius: 0; box-shadow: none; color: var(--paper-ink); }
 .lp-sheet-art { position: relative; min-inline-size: 0; min-block-size: 100%; }
-.lp-sheet-art img { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: cover; object-position: 50% 16%;
-  -webkit-mask-image: linear-gradient(90deg, #000 60%, transparent 100%); mask-image: linear-gradient(90deg, #000 60%, transparent 100%); }
-/* the players show the whole of their art (their additional image, 3 to 4), not a crop of the face; its own paper melts into the sheet's (it is multiplied onto it, and faded at the edges) */
-.lp-sheet-art--full img { object-fit: contain; object-position: 50% 100%; mix-blend-mode: multiply;
-  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 4%, #000 76%, transparent 100%), linear-gradient(180deg, transparent 0, #000 7%, #000 93%, transparent 100%);
-  -webkit-mask-composite: source-in;
-  mask-image: linear-gradient(90deg, transparent 0, #000 4%, #000 76%, transparent 100%), linear-gradient(180deg, transparent 0, #000 7%, #000 93%, transparent 100%);
-  mask-composite: intersect; }
-.lp-sheet-art--square img { object-position: 50% 58%; }                       /* an avatar is square: the whole of it, in the middle of the column */   /* the portrait's own paper melts into the sheet's */
+.lp-sheet-art img { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: contain; object-position: 50% 100%; }          /* the whole figure, standing on the sheet (the images have no background) */
 .lp-sheet-body { display: grid; align-content: start; gap: 12px; min-inline-size: 0; padding: 22px 22px 18px 4px; }
 .lp-sheet-name { font: 500 clamp(1.55rem, 5.6cqi, 2.1rem)/1.04 var(--font-display); letter-spacing: -0.015em; color: var(--paper-ink); text-wrap: balance; }
 .lp-sheet-class { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-block-start: 5px; font-size: 13px; font-weight: 600; color: var(--paper-ink-dim); }
@@ -298,12 +290,6 @@
 }
 @container (max-width: 400px) {
   .lp-sheet { grid-template-columns: 1fr; }
-  .lp-sheet-art { block-size: 176px; min-block-size: 0; }
-  .lp-sheet-art img { -webkit-mask-image: linear-gradient(180deg, #000 58%, transparent 100%); mask-image: linear-gradient(180deg, #000 58%, transparent 100%); object-position: 50% 30%; }
-  .lp-sheet-art--full { block-size: 300px; }                          /* the whole figure, standing, above the name */
-  .lp-sheet-art--full img { object-fit: contain; object-position: 50% 100%;
-    -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 8%, #000 92%, transparent 100%), linear-gradient(180deg, transparent 0, #000 6%, #000 90%, transparent 100%);
-    mask-image: linear-gradient(90deg, transparent 0, #000 8%, #000 92%, transparent 100%), linear-gradient(180deg, transparent 0, #000 6%, #000 90%, transparent 100%); }
-  .lp-sheet-art--square { block-size: 220px; }
+  .lp-sheet-art { block-size: 300px; min-block-size: 0; }                          /* the whole figure, standing, above the name */
   .lp-sheet-body { padding: 4px 16px 14px; }
 }

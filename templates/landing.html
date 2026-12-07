@@ -257,11 +257,7 @@
         <div class="lp-sheets lp-rise lp-rise-1">
           {%- for c in roster %}
           <article class="o-paper lp-sheet{% if not loop.first %} is-off{% endif %}" id="lp-sheet-{{ c.id }}" data-sheet aria-label="{{ c.name }}">
-            {%- if c.kind == 'pc' %}
-            <span class="lp-sheet-art lp-sheet-art--full"><img src="{{ url_for('static', filename='assets/landing/' ~ c.img ~ '-full.webp') }}" alt="" width="600" height="800" loading="lazy" decoding="async"></span>
-            {%- else %}
-            <span class="lp-sheet-art lp-sheet-art--full lp-sheet-art--square"><img src="{{ url_for('static', filename='assets/landing/' ~ c.img ~ '-sheet.webp') }}" alt="" width="360" height="360" loading="lazy" decoding="async"></span>
-            {%- endif %}
+            <span class="lp-sheet-art"><img src="{{ url_for('static', filename='assets/landing/' ~ c.img ~ '-full.webp') }}" alt="" width="600" height="800" loading="lazy" decoding="async"></span>
             <div class="lp-sheet-body">
               <header class="lp-sheet-head">
                 <p class="lp-sheet-name">{{ c.name }}</p>

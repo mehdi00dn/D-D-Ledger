@@ -203,17 +203,16 @@ def test_the_character_section_is_a_sheet_and_a_library(visitor):
     assert sec.count('role="radiogroup"') == 2 and sec.count('data-filter="') == 3                   # the cards and the Player/NPC filter
     adds = re.findall(r'<button type="button" class="lp-add" aria-pressed="(true|false)"', sec)
     assert adds == ['true'] * 4 + ['false'] * 2 and '4 of 6 are in The Ashen Road' in sec            # the four players are in the campaign, the goblins are not
-    # the sheet shows the whole of a player's art (their additional image), not a crop of the face; the goblins have none, so theirs is their whole avatar
-    arts = re.findall(r'<article class="o-paper lp-sheet[^"]*" id="lp-sheet-([a-z]+)".*?<span class="lp-sheet-art([^"]*)"><img src="[^"]*assets/landing/([a-z-]+?)(-full|-sheet)\.webp', sec, re.S)
-    assert [(a[0], a[3]) for a in arts] == [('kael', '-full'), ('sera', '-full'), ('thalric', '-full'), ('nyx', '-full'), ('gminion', '-sheet'), ('gwarrior', '-sheet')]
-    assert all('lp-sheet-art--full' in a[1] for a in arts) and all(('lp-sheet-art--square' in a[1]) == (a[3] == '-sheet') for a in arts)
+    # the sheet shows the whole of each character's art (their full image, with no background), not a crop of the face
+    arts = re.findall(r'<article class="o-paper lp-sheet[^"]*" id="lp-sheet-([a-z]+)".*?<span class="lp-sheet-art"><img src="[^"]*assets/landing/([a-z-]+?)-full\.webp', sec, re.S)
+    assert [a[0] for a in arts] == ['kael', 'sera', 'thalric', 'nyx', 'gminion', 'gwarrior'] and len(arts) == 6
     assert all('alt=' in i for i in re.findall(r'<img\b[^>]*>', sec)) and ' style="' not in sec
 
 
 def test_every_preview_image_is_served(visitor):
     html = visitor.get('/').get_data(as_text=True)
     srcs = re.findall(r'src="(/static/assets/landing/[^"]+)"', html)
-    assert len(srcs) >= 20 and any('-card.webp' in x for x in srcs) and any('-sheet.webp' in x for x in srcs)   # round portraits, card portraits, sheet portraits
+    assert len(srcs) >= 20 and any('-card.webp' in x for x in srcs) and any('-full.webp' in x for x in srcs)   # round portraits, card portraits, sheet portraits
     for src in srcs:
         r = visitor.get(src)
         assert r.status_code == 200 and r.headers['Content-Type'].startswith('image/'), src
