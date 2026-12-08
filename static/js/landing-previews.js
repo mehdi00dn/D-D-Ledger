@@ -27,7 +27,7 @@
     if (meter) meter.style.setProperty('--p', total ? (done / total).toFixed(3) : '0');
   }
 
-  // -- 01, DL-191: the campaign card's lean.  With a mouse (and no reduced motion) the frame tips a few degrees toward the pointer, and the three floating layers (the party,
+  // -- 01 and 02, DL-191 and DL-192: the lean (the campaign card, and the character frame).  With a mouse (and no reduced motion) the frame tips a few degrees toward the pointer, and the three floating layers (the party,
   //    the hero's card, the quests) slide against it by their height above it, which is what makes them look lifted.  The shadows they cast stay on the frame.
   //    The motion is one critically damped spring on the pointer's position (x and y, -1 to 1), so it eases in, never overshoots, and can be re-aimed at any moment without a jolt.
   //    Only transforms are written, and only to the stage and the layers.  The frame is "live" (3D transforms set, layers promoted) from the pointer's arrival until the spring has settled
@@ -177,7 +177,8 @@
   function die(n) { return 1 + Math.floor(Math.random() * n); }
   function signed(n) { return n < 0 ? '\u2212' + (-n) : '+' + n; }
 
-  // -- 02, part one: the character sheet.  Three tabs (shared by every sheet); an ability tile or an attack rolls into the dice tray at the bottom. --
+  // -- 02, DL-192: the character frame.  Three tabs on its top edge (shared by every sheet); an ability tile or the attack rolls into the dice tray at the bottom of the sheet; the party along the bottom opens a
+  //    character's sheet and art (click, arrow keys, or the arrows at the ends); the pill on a sheet puts that character in the campaign.  It leans with the mouse like section 01 (tilt, above). --
   pieces.sheet = function (root) {
     var tabs = $$('.lp-tab', root);
     function setTab(name, focus) {
@@ -249,68 +250,39 @@
       var b = e.target.closest ? e.target.closest('[data-roll]') : null;
       if (b && root.contains(b)) roll(b);
     });
-  };
 
-  // -- 02, part two: the library.  Pick a card and it opens in the sheet above; filter by Player or NPC; the round button puts a character in the campaign. --
-  pieces.shelf = function (root) {
-    var stack = root.closest('.shot-stack');
-    var sheetRoot = stack ? $$('[data-lp="sheet"]', stack)[0] : null;
-    var sheets = sheetRoot ? $$('[data-sheet]', sheetRoot) : [];
-    var cards = $$('.lp-card', root);
-    var picks = $$('.lp-card-pick', root);
-    var chips = $$('.lp-chip', root);
-    var adds = $$('.lp-add', root);
-    var countEl = $$('[data-shelf-count]', root)[0];
-    var noteEl = $$('[data-shelf-note]', root)[0];
-    var filter = 'all';
-
-    function shown() { return picks.filter(function (p) { return !p.closest('.lp-card').hidden; }); }
-    function pick(btn, focus) {
-      picks.forEach(function (p) {
-        var on = p === btn;
-        p.setAttribute('aria-checked', on ? 'true' : 'false');
-        p.tabIndex = on ? 0 : -1;
-        p.closest('.lp-card').classList.toggle('is-picked', on);
-      });
-      var id = btn.getAttribute('data-for');
-      sheets.forEach(function (s) { s.classList.toggle('is-off', s.id !== id); });
+    // The party along the bottom (what used to be the library, IMG-04).  Picking a portrait brings its sheet and its art forward and fades the others (a class change, so a quick second click retargets it).
+    var sheets = $$('[data-sheet]', root), figs = $$('.lp-fig', root), toks = $$('.lp-pm', root), navs = $$('.lp-nav', root), joins = $$('.lp-join', root);
+    function pickTok(btn, focus) {
+      var id = btn.getAttribute('data-for'), who = id.replace('lp-sheet-', '');
+      toks.forEach(function (t) { var on = t === btn; t.setAttribute('aria-checked', on ? 'true' : 'false'); t.tabIndex = on ? 0 : -1; });
+      sheets.forEach(function (sh) { sh.classList.toggle('is-off', sh.id !== id); });
+      figs.forEach(function (f) { f.classList.toggle('is-off', f.getAttribute('data-for') !== id); });
+      tabs.forEach(function (t) { t.setAttribute('aria-controls', 'lp-pane-' + who + '-' + t.getAttribute('data-tab')); });   // the tabs are shared, so they point at the open sheet's panels
       if (focus) btn.focus();
     }
-    picks.forEach(function (p) { p.addEventListener('click', function () { pick(p); }); });
-    roving(picks, pick, shown);
-
-    function setFilter(chip, focus) {
-      filter = chip.getAttribute('data-filter');
-      chips.forEach(function (c) { var on = c === chip; c.setAttribute('aria-checked', on ? 'true' : 'false'); c.tabIndex = on ? 0 : -1; });
-      cards.forEach(function (c) {
-        var hide = filter !== 'all' && c.getAttribute('data-kind') !== filter;
-        var was = c.hidden;
-        c.hidden = hide;
-        c.classList.remove('is-showing');
-        if (was && !hide) { void c.offsetWidth; c.classList.add('is-showing'); }
-      });
-      var list = shown();
-      if (countEl) countEl.textContent = String(list.length);
-      var current = picks.filter(function (p) { return p.getAttribute('aria-checked') === 'true'; })[0];
-      if (list.length && (!current || current.closest('.lp-card').hidden)) pick(list[0]);
-      if (focus) chip.focus();
-    }
-    chips.forEach(function (c) { c.addEventListener('click', function () { setFilter(c); }); });
-    roving(chips, setFilter);
-
-    function tally() {
-      var n = adds.filter(function (a) { return a.getAttribute('aria-pressed') === 'true'; }).length;
-      if (noteEl) noteEl.textContent = n + ' of ' + adds.length + (n === 1 ? ' is' : ' are') + ' in The Ashen Road';
-    }
-    adds.forEach(function (a) {
-      a.addEventListener('click', function () {
-        var on = a.getAttribute('aria-pressed') !== 'true';
-        a.setAttribute('aria-pressed', on ? 'true' : 'false');
-        a.setAttribute('aria-label', on ? a.getAttribute('data-name') + ' is in The Ashen Road' : 'Add ' + a.getAttribute('data-name') + ' to The Ashen Road');
-        tally();
+    toks.forEach(function (t) { t.addEventListener('click', function () { pickTok(t); }); });
+    roving(toks, pickTok);
+    navs.forEach(function (n) {
+      n.addEventListener('click', function () {
+        var here = toks.filter(function (t) { return t.getAttribute('aria-checked') === 'true'; })[0];
+        var dir = parseInt(n.getAttribute('data-step'), 10) || 1;
+        pickTok(toks[(toks.indexOf(here) + dir + toks.length) % toks.length]);
       });
     });
-    tally();
+    joins.forEach(function (j) {
+      j.addEventListener('click', function () {
+        var on = j.getAttribute('aria-pressed') !== 'true', name = j.getAttribute('data-name');
+        j.setAttribute('aria-pressed', on ? 'true' : 'false');
+        j.setAttribute('aria-label', on ? name + ' is in The Ashen Road' : 'Add ' + name + ' to The Ashen Road');
+        $$('.lp-join-text', j)[0].textContent = on ? 'In campaign' : 'Add to campaign';
+        var sheet = j.closest('[data-sheet]');
+        var tok = toks.filter(function (t) { return t.getAttribute('data-for') === sheet.id; })[0];
+        if (tok) tok.closest('.lp-pm-item').setAttribute('data-in', on ? 'true' : 'false');      // the green tick on their portrait
+      });
+    });
+
+    tilt(root);
   };
 
   // -- 03: the battle tracker.  Pick who you are acting on, then Damage or Heal (the bar and the number move, a rust trail shows what was lost, a number rises off the row);

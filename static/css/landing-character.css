@@ -1,0 +1,223 @@
+/* DL-192: the landing page's character frame (section 02, IMG-03 and IMG-04 in one), redone from a concept image used for its visuals only.
+   One dark green frame with the tabs on its top edge.  Four pieces float above it on their own layers: the tabs, the paper dossier, the character's whole art (standing on the paper, a layer
+   of its own so it slides against it) and the party along the bottom.  The shadows they cast stay on the frame.  The script leans the whole thing with the mouse, exactly as section 01
+   does (tilt() in landing-previews.js); the 3D plumbing it shares with section 01 (.lp-persp, .lp-tilt, .lp-sheen, .lp-cast, the .lp-in entrance) is in landing-campaign.css.
+   Before DL-192 this was two cards, a sheet over a library, and its rules lived in landing-previews.css.  Loaded after landing-campaign.css.  Every class starts with lp-.
+   No inline styles (the Content-Security-Policy forbids them).  Motion is transform and opacity only. */
+
+.lp-char {
+  --ch-base: #1b2820;                                         /* the frame: a deep forest green, a shade apart from the charcoal of the other sections */
+  --ch-base-2: #131c16;
+  --ch-pad: clamp(12px, 3cqi, 22px);
+  --ch-radius: clamp(18px, 3.8cqi, 26px);
+  --ch-card-r: clamp(14px, 2.8cqi, 18px);
+  --ch-tabs-h: clamp(38px, 6.8cqi, 48px);
+  --ch-art: 43%;                                              /* the width of the character's art, and of the empty column it stands in on the paper */
+  --ch-tok: clamp(40px, 8.6cqi, 58px);
+  --ch-tok-gap: clamp(7px, 1.9cqi, 12px);
+}
+
+/* the figure is only a stage: the frame is .lp-ch-board, so the pieces above it are free to leave its plane */
+.shot.lp-char, .feature--light .shot.lp-char { overflow: visible; border: 0; border-radius: 0; background: none; box-shadow: none; inline-size: min(100%, 760px); margin-inline: auto; }
+
+/* ---------- the frame: green, a brass edge and an inner line.  Its top edge runs behind the tabs, a little below their top. ---------- */
+.lp-ch-board {
+  position: absolute; inset: calc(var(--ch-tabs-h) * 0.72) 0 0 0; overflow: hidden; border-radius: var(--ch-radius);
+  background: radial-gradient(120% 90% at 28% 0%, #27392e 0%, var(--ch-base) 52%, var(--ch-base-2) 100%);
+  border: 1px solid rgba(210, 181, 116, 0.34);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 2px 4px rgba(0, 0, 0, 0.28), 0 18px 32px -14px rgba(0, 0, 0, 0.5), 0 50px 90px -34px rgba(0, 0, 0, 0.8);
+}
+.lp-ch-board::before { content: ''; position: absolute; inset: 6px; border: 1px solid rgba(210, 181, 116, 0.2); border-radius: calc(var(--ch-radius) - 6px); pointer-events: none; }
+
+/* ---------- the deck: everything on the frame, on one grid ---------- */
+.lp-ch-deck { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-areas: "tabs" "sheet" "dock"; row-gap: 10px; padding: 0 var(--ch-pad) var(--ch-pad); }
+.lp-ch-tabs, .lp-sheets, .lp-figs, .lp-dock { position: relative; min-inline-size: 0; }
+
+/* ---------- the tabs: a dark strip on the frame's top edge; the selected one is lit, with a brass line that slides ---------- */
+.lp-ch-tabs { grid-area: tabs; justify-self: start; display: grid; grid-template-columns: repeat(3, 1fr); inline-size: min(100%, 372px); block-size: var(--ch-tabs-h); overflow: hidden;
+  border: 1px solid rgba(210, 181, 116, 0.34); border-block-end: 0; border-radius: 16px 16px 0 0; background: linear-gradient(180deg, #2c3d31, #213128);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 -6px 14px -8px rgba(0, 0, 0, 0.5); }
+.lp-ch-tabs::before { content: ''; position: absolute; inset-block: 0; inset-inline-start: 0; inline-size: 33.3334%; background: linear-gradient(180deg, rgba(210, 181, 116, 0.08), rgba(210, 181, 116, 0.24)); }
+.lp-ch-tabs::after { content: ''; position: absolute; inset-inline-start: 0; inset-block-end: 0; inline-size: 33.3334%; block-size: 2px; background: var(--oak-brass-300); box-shadow: 0 0 12px 1px rgba(210, 181, 116, 0.55); }
+.lp-char[data-tab="attacks"] .lp-ch-tabs::before, .lp-char[data-tab="attacks"] .lp-ch-tabs::after { transform: translateX(100%); }
+.lp-char[data-tab="notes"] .lp-ch-tabs::before, .lp-char[data-tab="notes"] .lp-ch-tabs::after { transform: translateX(200%); }
+.lp-tab { position: relative; z-index: 1; display: flex; align-items: center; justify-content: center; gap: 8px; min-inline-size: 0; padding: 0 6px; border: 0; background: none;
+  font: 500 clamp(0.92rem, 2.5cqi, 1.05rem)/1 var(--font-display); color: rgba(237, 228, 207, 0.7); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.lp-tab + .lp-tab { border-inline-start: 1px solid rgba(237, 228, 207, 0.08); }
+.lp-tab .icon { flex: none; inline-size: 18px; block-size: 18px; color: var(--oak-brass-300); opacity: 0.75; }
+.lp-tab[aria-selected="true"] { color: var(--oak-parchment-50); }
+.lp-tab[aria-selected="true"] .icon { opacity: 1; }
+@media (hover: hover) { .lp-tab:hover { color: var(--oak-parchment-50); } }
+@media (prefers-reduced-motion: no-preference) {
+  .lp-ch-tabs::before, .lp-ch-tabs::after { transition: transform 260ms var(--lp-ease); }
+  .lp-tab { transition: color 160ms ease; }
+  .lp-tab .icon { transition: opacity 160ms ease; }
+}
+
+/* ---------- the shadows the floating pieces cast on the frame (see landing-campaign.css: empty boxes left on the frame's plane) ---------- */
+.lp-cast-sheet { grid-area: sheet; border-radius: var(--ch-card-r); box-shadow: 0 30px 34px -14px rgba(0, 0, 0, 0.72), 0 12px 16px -8px rgba(0, 0, 0, 0.5); }
+.lp-cast-dock { grid-area: dock; display: flex; align-items: center; justify-content: center; gap: var(--ch-tok-gap); padding: 12px 10px; }
+.lp-cast-dock i { flex: none; inline-size: var(--ch-tok); aspect-ratio: 1; border-radius: 50%; box-shadow: 0 14px 16px -8px rgba(0, 0, 0, 0.72), 0 6px 8px -4px rgba(0, 0, 0, 0.5); }
+.lp-cast-dock b { flex: none; inline-size: 1px; margin-inline: 4px; }       /* stands in for the divider, so the circles line up with the portraits */
+
+/* ---------- the dossier: paper, with the character's art standing in the empty column on the left ---------- */
+.lp-sheets { grid-area: sheet; display: grid; }                  /* the six sheets share one cell, so the frame never changes size when you open another */
+.lp-sheet { grid-area: 1 / 1; position: relative; display: grid; grid-template-columns: var(--ch-art) minmax(0, 1fr); overflow: hidden; color: var(--paper-ink);
+  border: 1px solid rgba(98, 70, 30, 0.45); border-radius: var(--ch-card-r); box-shadow: inset 0 1px 0 rgba(255, 252, 244, 0.8), inset 0 0 0 1px rgba(255, 252, 244, 0.2), 0 1px 2px rgba(30, 20, 8, 0.4); }
+.lp-sheet::before { content: ''; position: absolute; inset: 6px; border: 1px solid rgba(98, 70, 30, 0.2); border-radius: calc(var(--ch-card-r) - 6px); pointer-events: none; }     /* the dossier's inner line */
+.lp-sheet::after { content: ''; position: absolute; inset-inline-start: -8%; inset-block-end: -14%; inline-size: calc(var(--ch-art) * 1.3); aspect-ratio: 1; border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(120, 90, 40, 0.13), rgba(120, 90, 40, 0.05) 70%, rgba(120, 90, 40, 0)); box-shadow: 0 0 0 1px rgba(98, 70, 30, 0.14); pointer-events: none; }   /* a faint disc behind the art */
+.lp-sigil { position: absolute; inset-block-start: 10px; inset-inline-end: 12px; pointer-events: none; }
+.lp-sigil .lp-cls { inline-size: 110px; block-size: 110px; opacity: 0.075; }                               /* the class's own mark, very faint, as on the concept's paper */
+.lp-sheet-body { position: relative; grid-column: 2; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 11px; min-inline-size: 0; padding: 20px 22px 18px 6px; }
+.lp-sheet-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 10px; }
+.lp-sheet-id { min-inline-size: 0; }
+.lp-sheet-name { font: 500 clamp(1.45rem, 5cqi, 1.95rem)/1.04 var(--font-display); letter-spacing: -0.015em; color: var(--paper-ink); text-wrap: balance; }
+.lp-sheet-class { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-block-start: 5px; font-size: 13px; font-weight: 600; color: var(--paper-ink-dim); }
+.lp-kind { margin-inline-start: 4px; padding: 2px 8px; border: 1px solid var(--paper-line-strong); border-radius: 999px; font-size: 10px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--paper-ink-dim); }
+.lp-kind--npc { color: var(--paper-accent-ink); border-color: currentColor; }
+
+/* the pill that puts this character in the campaign (the library's "add"), one per sheet */
+.lp-join { display: inline-flex; align-items: center; gap: 5px; padding: 5px 11px 5px 9px; border: 1px solid var(--paper-line-strong); border-radius: 999px; background: var(--bg-panel-inset);
+  font: 600 11.5px/1.2 var(--font-body); color: var(--paper-ink-dim); white-space: nowrap; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.lp-join .icon { inline-size: 13px; block-size: 13px; }
+.lp-join[aria-pressed="true"] .icon:nth-of-type(2), .lp-join[aria-pressed="false"] .icon:nth-of-type(1) { display: none; }      /* the tick when they are in, the plus when they are not */
+.lp-join[aria-pressed="true"] { border-color: var(--oak-moss-500); background: rgba(104, 125, 96, 0.2); color: #2b3a27; }
+@media (hover: hover) { .lp-join:hover { border-color: var(--paper-accent-ink); background: rgba(255, 252, 244, 0.7); } .lp-join[aria-pressed="true"]:hover { border-color: var(--oak-moss-700); } }
+.lp-join:active { background: rgba(185, 154, 87, 0.2); }
+
+.lp-vitals { display: flex; flex-wrap: wrap; gap: 8px; }
+.lp-vitals li { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px 6px 10px; border: 1px solid var(--paper-line-strong); border-radius: 12px; background: var(--bg-panel-inset); }
+.lp-vitals b { font: 500 1.4rem/1 var(--font-display); color: var(--paper-ink); }
+.lp-vitals span { font-size: 10.5px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--paper-ink-dim); }
+
+.lp-panes { display: grid; }
+.lp-pane { grid-area: 1 / 1; align-content: start; min-inline-size: 0; opacity: 0; visibility: hidden; }
+.lp-char[data-tab="abilities"] .lp-pane[data-pane="abilities"], .lp-char[data-tab="attacks"] .lp-pane[data-pane="attacks"], .lp-char[data-tab="notes"] .lp-pane[data-pane="notes"] { opacity: 1; visibility: visible; }
+
+.lp-abil { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.lp-abil-btn { display: grid; grid-template-columns: 1fr auto; grid-template-areas: 'key mod' 'score mod'; align-items: center; column-gap: 8px; inline-size: 100%; padding: 8px 12px 8px 11px; border: 1px solid var(--paper-line-strong); border-radius: 12px; background: var(--bg-panel-inset); text-align: start; color: var(--paper-ink); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.lp-abil-key { grid-area: key; font-size: 10.5px; font-weight: 600; letter-spacing: 0.12em; color: var(--paper-ink-dim); }
+.lp-abil-btn b { grid-area: score; font: 500 1rem/1.2 var(--font-display); color: var(--paper-ink-dim); }
+.lp-abil-mod { grid-area: mod; font: 500 1.65rem/1 var(--font-display); font-variant-numeric: tabular-nums; color: var(--paper-ink); }
+.lp-prof { margin-block-start: 10px; font-size: 12.5px; line-height: 1.45; color: var(--paper-ink-dim); }
+.lp-prof span { margin-inline-end: 6px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--paper-accent-ink); }
+
+.lp-atk { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px; padding-block: 2px; }
+.lp-atk-name { font: 500 1.12rem/1.2 var(--font-display); color: var(--paper-ink); }
+.lp-atk-name small { display: block; margin-block-start: 2px; font: 600 10px/1.2 var(--font-body); letter-spacing: 0.1em; text-transform: uppercase; color: var(--paper-ink-dim); }
+.lp-atk-btn { display: inline-flex; align-items: baseline; gap: 6px; padding: 7px 11px; border: 1px solid var(--paper-line-strong); border-radius: 10px; background: var(--bg-panel-inset); font: 500 1.05rem/1.2 var(--font-display); font-variant-numeric: tabular-nums; color: var(--paper-ink); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.lp-atk-btn span { font: 600 10px/1 var(--font-body); letter-spacing: 0.1em; text-transform: uppercase; color: var(--paper-ink-dim); }
+
+.lp-quote { font: italic 400 1.14rem/1.32 var(--font-display); color: var(--paper-ink); text-wrap: pretty; }
+.lp-note { margin-block-start: 8px; font-size: 13.5px; line-height: 1.5; color: var(--paper-ink-dim); }
+.lp-quote + .lp-note { margin-block-start: 10px; }
+.lp-hidden-note { display: inline-flex; align-items: center; gap: 6px; margin-block-start: 10px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--paper-accent-ink); }
+.lp-hidden-note .lp-stat-ico { inline-size: 14px; block-size: 14px; }
+
+/* the dice tray: where a roll lands */
+.lp-roll { display: flex; align-items: center; gap: 12px; min-block-size: 48px; padding: 8px 14px; border-radius: 12px; background: var(--oak-charcoal-700); box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.5), inset 0 -1px 0 rgba(255, 255, 255, 0.05); color: var(--oak-parchment-200); font-size: 13px; }
+.lp-die { flex: none; inline-size: 24px; block-size: 24px; fill: rgba(210, 181, 116, 0.14); stroke: var(--oak-brass-300); stroke-width: 1.2; stroke-linejoin: round; }
+.lp-die-line { fill: none; stroke-width: 0.9; opacity: 0.7; }
+.lp-roll-text { display: flex; align-items: baseline; flex: 1; flex-wrap: wrap; gap: 4px 10px; min-inline-size: 0; }
+.lp-roll-what { font-weight: 600; color: var(--oak-parchment-100); }
+.lp-roll-math { font-variant-numeric: tabular-nums; color: rgba(237, 228, 207, 0.66); }
+.lp-roll-total { margin-inline-start: auto; font: 500 1.7rem/1 var(--font-display); font-variant-numeric: tabular-nums; color: var(--oak-brass-300); }
+.lp-roll.is-crit .lp-roll-total { color: #f1d27a; text-shadow: 0 0 18px rgba(241, 210, 122, 0.55); }
+.lp-roll.is-fumble .lp-roll-total { color: #d99a8b; }
+.lp-roll-flag { font-size: 10.5px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--oak-brass-300); }
+.lp-roll.is-fumble .lp-roll-flag { color: #d99a8b; }
+
+/* ---------- the art: the whole figure (the images have no background), a layer above the paper so it slides against it ---------- */
+.lp-figs { grid-area: sheet; justify-self: start; inline-size: var(--ch-art); display: grid; pointer-events: none; }
+.lp-fig { grid-area: 1 / 1; position: relative; display: block; }
+.lp-fig img { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: contain; object-position: 50% 100%; transform: scale(1.05); transform-origin: 50% 100%; filter: drop-shadow(0 8px 8px rgba(40, 24, 8, 0.36)); }
+
+/* ---------- the party: a dark bed on the frame, round portraits above it, arrows to step through ---------- */
+.lp-dock-bed { grid-area: dock; border: 1px solid rgba(210, 181, 116, 0.18); border-radius: calc(var(--ch-card-r) - 2px); background: linear-gradient(180deg, #131c16, #19251e); box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.5), inset 0 -1px 0 rgba(255, 255, 255, 0.04); }
+.lp-dock { grid-area: dock; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 12px 10px; }
+.lp-pms { display: flex; align-items: center; justify-content: center; justify-self: center; gap: var(--ch-tok-gap); }
+.lp-pms-gap { flex: none; inline-size: 1px; block-size: calc(var(--ch-tok) * 0.6); margin-inline: 4px; background: rgba(237, 228, 207, 0.2); }
+.lp-pm-item { position: relative; flex: none; }
+.lp-pm { position: relative; display: block; inline-size: var(--ch-tok); aspect-ratio: 1; padding: 0; border: 0; border-radius: 50%; overflow: hidden; background: rgba(255, 252, 244, 0.7); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+  box-shadow: 0 0 0 2px rgba(210, 181, 116, 0.5); }
+.lp-pm img { display: block; inline-size: 100%; block-size: 100%; object-fit: cover; }
+.lp-pm::after { content: ''; position: absolute; inset: 0; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(20, 14, 6, 0.24); pointer-events: none; }
+.lp-pm[aria-checked="false"] img { opacity: 0.8; }
+.lp-pm[aria-checked="true"] { box-shadow: 0 0 0 2.5px var(--oak-brass-300), 0 0 0 6px rgba(210, 181, 116, 0.24), 0 0 20px 2px rgba(210, 181, 116, 0.34); }
+.lp-pm-mark { position: absolute; inset-block-start: -3px; inset-inline-end: -3px; display: grid; place-items: center; inline-size: 19px; block-size: 19px; border: 1.5px solid #19251e; border-radius: 50%; background: var(--oak-moss-500); color: #fbf6e9; opacity: 0; scale: 0.6; pointer-events: none; }
+.lp-pm-mark .icon { inline-size: 11px; block-size: 11px; }
+.lp-pm-item[data-in="true"] .lp-pm-mark { opacity: 1; scale: 1; }          /* a green tick on the portraits of those who are in the campaign */
+.lp-nav { display: grid; place-items: center; inline-size: 36px; block-size: 36px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--oak-brass-300); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.lp-nav .icon { inline-size: 24px; block-size: 24px; }
+@media (hover: hover) {
+  .lp-pm:hover { box-shadow: 0 0 0 2px var(--oak-brass-300); }
+  .lp-pm[aria-checked="true"]:hover { box-shadow: 0 0 0 2.5px var(--oak-brass-300), 0 0 0 6px rgba(210, 181, 116, 0.24), 0 0 20px 2px rgba(210, 181, 116, 0.34); }
+  .lp-nav:hover { background: rgba(210, 181, 116, 0.14); color: var(--oak-parchment-50); }
+}
+
+/* ---------- Motion: small and quick, interruptible ---------- */
+.lp-abil-btn, .lp-atk-btn { transition: none; }
+@media (hover: hover) { .lp-abil-btn:hover, .lp-atk-btn:hover { border-color: var(--paper-accent-ink); background: rgba(255, 252, 244, 0.7); } }
+.lp-abil-btn:active, .lp-atk-btn:active { background: rgba(185, 154, 87, 0.2); }
+/* opening another character is a transition, not a keyframe, so it can be interrupted when someone clicks through the party quickly */
+.lp-sheet, .lp-fig { transition: opacity 220ms ease-out; }
+.lp-sheet.is-off, .lp-fig.is-off { visibility: hidden; opacity: 0; pointer-events: none; transition: opacity 150ms ease-in, visibility 0s linear 150ms; }
+.lp-pane { transition: opacity 120ms ease-in, visibility 0s linear 120ms; }
+.lp-char[data-tab="abilities"] .lp-pane[data-pane="abilities"], .lp-char[data-tab="attacks"] .lp-pane[data-pane="attacks"], .lp-char[data-tab="notes"] .lp-pane[data-pane="notes"] { transition: opacity 200ms ease-out 60ms, visibility 0s; }
+@media (prefers-reduced-motion: no-preference) {
+  .lp-sheet, .lp-fig { transition: opacity 240ms ease-out, transform 300ms var(--lp-ease); }
+  .lp-sheet.is-off, .lp-fig.is-off { transform: translateY(8px) scale(0.985); transition: opacity 150ms ease-in, transform 200ms ease-in, visibility 0s linear 200ms; }
+  .lp-fig img { transition: transform 300ms var(--lp-ease); }
+  .lp-fig.is-off img { transform: translateX(-10px) scale(1.05); }
+  .lp-pm { transition: box-shadow 200ms ease, transform 200ms var(--lp-ease); }
+  .lp-pm img { transition: opacity 200ms ease; }
+  .lp-pm[aria-checked="true"] { transform: translateY(-3px); }
+  .lp-pm:active { transform: scale(0.95); }
+  .lp-pm[aria-checked="true"]:active { transform: translateY(-3px) scale(0.95); }
+  .lp-pm-mark { transition: opacity 180ms ease, scale 220ms var(--lp-ease); }
+  .lp-nav { transition: background-color 160ms ease, color 160ms ease, transform 160ms var(--lp-ease); }
+  .lp-nav:active { transform: scale(0.9); }
+  .lp-join { transition: background-color 160ms ease, border-color 160ms ease, transform 160ms var(--lp-ease); }
+  .lp-join:active { transform: scale(0.96); }
+  .lp-abil-btn, .lp-atk-btn { transition: transform 160ms var(--lp-ease), border-color 160ms ease, background-color 160ms ease; }
+  .lp-abil-btn:active, .lp-atk-btn:active { transform: scale(0.96); }
+  .lp-roll.is-rolling .lp-die { animation: lp-tumble 420ms var(--lp-ease); }
+  .lp-roll.is-landed .lp-roll-total { animation: lp-land 260ms var(--lp-ease); }
+  @keyframes lp-tumble { from { transform: rotate(0); } to { transform: rotate(300deg); } }
+  @keyframes lp-land { from { transform: translateY(6px) scale(0.9); opacity: 0.3; } to { transform: none; opacity: 1; } }
+}
+
+/* ---------- Live: the pointer is over the frame (or it is still settling).  The script sets the transforms; this only prepares the layers for them. ---------- */
+.lp-char.is-live .lp-tilt, .lp-char.is-live .lp-ch-deck { transform-style: preserve-3d; }
+.lp-char.is-live .lp-tilt, .lp-char.is-live [data-depth] { will-change: transform; }
+.lp-char.is-live .lp-sheen { opacity: 1; }
+
+/* ---------- Narrow frames (the frame, not the window, is measured) ---------- */
+@container (max-width: 560px) {
+  .lp-char { --ch-art: 38%; }
+  .lp-sheet-body { padding: 16px 14px 14px 2px; gap: 9px; }
+  .lp-sigil { display: none; }
+  .lp-vitals { gap: 5px; }
+  .lp-vitals li { gap: 5px; padding: 5px 8px 5px 7px; }
+  .lp-vitals b { font-size: 1.2rem; }
+  .lp-vitals span { font-size: 9.5px; letter-spacing: 0.06em; }
+  .lp-abil { gap: 6px; }
+  .lp-abil-btn { padding: 7px 9px; }
+  .lp-abil-mod { font-size: 1.4rem; }
+  .lp-atk { grid-template-columns: 1fr 1fr; }
+  .lp-atk-name { grid-column: 1 / -1; }
+  .lp-ch-tabs { inline-size: 100%; }
+  .lp-nav { inline-size: 30px; block-size: 30px; }
+}
+@container (max-width: 440px) {
+  .lp-sheet { grid-template-columns: 1fr; padding-block-start: 250px; }                     /* the whole figure, standing, above the name */
+  .lp-sheet-body { grid-column: 1; padding: 0 16px 14px; }
+  .lp-sheet::after { inset-inline-start: calc(50% - 130px); inset-block-end: auto; inset-block-start: 0; inline-size: 260px; }
+  .lp-figs { inline-size: 100%; align-self: start; block-size: 250px; }
+  .lp-nav { display: none; }                                                                  /* the portraits fill the strip; the arrows would only crowd them */
+  .lp-dock { grid-template-columns: minmax(0, 1fr); padding-inline: 6px; }
+}
+@container (max-width: 340px) {
+  .lp-char { --ch-tok: 34px; --ch-tok-gap: 5px; }                                         /* six portraits and the hairline still fit the bed on the narrowest phones */
+}

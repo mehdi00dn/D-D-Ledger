@@ -38,16 +38,16 @@
    'atk': [{'n': 'Longsword', 'type': 'Slashing', 'hit': 5, 'dmg': '1d8+3'}],
    'quote': 'Someone has to stand in the way so others can move forward.', 'note': 'Steady, protective, quietly stubborn. He lost his post refusing to abandon civilians.'},
   {'id': 'sera', 'name': 'Sera Veyl', 'kind': 'pc', 'cls': 'Ranger', 'key': 'ranger', 'img': 'sera-veyl', 'hp': 10, 'ac': 14, 'spd': 30,
-   'abil': [10, 16, 12, 10, 14, 10], 'prof': 'Perception, Stealth, Survival',
-   'atk': [{'n': 'Longbow', 'type': 'Piercing', 'hit': 5, 'dmg': '1d8+3'}, {'n': 'Shortsword', 'type': 'Piercing', 'hit': 5, 'dmg': '1d6+3'}],
+   'abil': [10, 16, 12, 10, 14, 10], 'prof': 'Perception, Stealth',
+   'atk': [{'n': 'Longbow', 'type': 'Piercing', 'hit': 5, 'dmg': '1d8+3'}],
    'quote': 'The forest speaks, if you know how to listen.', 'note': 'Observant, independent, dry-witted. Someone keeps leaving symbols at the old watchtowers.'},
   {'id': 'thalric', 'name': 'Thalric Stonefist', 'kind': 'pc', 'cls': 'Cleric', 'key': 'cleric', 'img': 'thalric-stonefist', 'hp': 11, 'ac': 18, 'spd': 25,
    'abil': [14, 10, 14, 10, 16, 10], 'prof': 'Insight, Medicine',
    'atk': [{'n': 'Mace', 'type': 'Bludgeoning', 'hit': 4, 'dmg': '1d6+2'}],
    'quote': 'Faith isn\u2019t just a belief. It\u2019s a promise to stand together.', 'note': 'Warm, patient, principled. The stolen cart carries medicine for a nearby settlement.'},
   {'id': 'nyx', 'name': 'Nyx', 'kind': 'pc', 'cls': 'Rogue', 'key': 'rogue', 'img': 'nyx', 'hp': 10, 'ac': 14, 'spd': 30,
-   'abil': [8, 16, 12, 12, 10, 14], 'prof': 'Acrobatics, Deception, Sleight of Hand, Stealth',
-   'atk': [{'n': 'Shortsword', 'type': 'Piercing', 'hit': 5, 'dmg': '1d6+3'}, {'n': 'Dagger', 'type': 'Piercing', 'hit': 5, 'dmg': '1d4+3'}],
+   'abil': [8, 16, 12, 12, 10, 14], 'prof': 'Acrobatics, Stealth',
+   'atk': [{'n': 'Shortsword', 'type': 'Piercing', 'hit': 5, 'dmg': '1d6+3'}],
    'quote': 'Information is a kind of treasure. And I know where to find it.', 'note': 'Clever, curious, sarcastic, fiercely loyal once trust is earned.'},
   {'id': 'gminion', 'name': 'Goblin Minion', 'kind': 'npc', 'cls': 'Goblin', 'key': '', 'img': 'goblin-minion', 'hp': 7, 'ac': 12, 'spd': 30,
    'abil': [8, 15, 10, 10, 8, 8], 'prof': 'Stealth',
@@ -55,7 +55,7 @@
    'quote': '', 'note': 'Small fey, chaotic neutral. Challenge 1/8 (25 XP). Nimble Escape: Disengage or Hide as a bonus action.'},
   {'id': 'gwarrior', 'name': 'Goblin Warrior', 'kind': 'npc', 'cls': 'Goblin', 'key': '', 'img': 'goblin-warrior', 'hp': 10, 'ac': 15, 'spd': 30,
    'abil': [8, 15, 10, 10, 8, 8], 'prof': 'Stealth',
-   'atk': [{'n': 'Scimitar', 'type': 'Slashing', 'hit': 4, 'dmg': '1d6+2'}, {'n': 'Shortbow', 'type': 'Piercing', 'hit': 4, 'dmg': '1d6+2'}],
+   'atk': [{'n': 'Scimitar', 'type': 'Slashing', 'hit': 4, 'dmg': '1d6+2'}],
    'quote': '', 'note': 'Small fey, chaotic neutral. Challenge 1/4 (50 XP). Nimble Escape: Disengage or Hide as a bonus action.'},
 ] %}
 {#- DL-188: section 03. The encounter, mid-fight: the tutorial's party and the two goblins, with their real armor class and maximum hit points. Initiative and current hit points are the demo's.
@@ -125,6 +125,7 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/landing.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/landing-previews.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/landing-campaign.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/landing-character.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/landing-battle.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/landing-map.css') }}">
 <script nonce="{{ csp_nonce() }}">document.documentElement.classList.add('js');</script>
@@ -275,85 +276,90 @@
         <li>Give every character a place in your campaign.</li>
       </ul>
     </div>
-    <div class="shot-stack lp-pair">
-      {#- IMG-03: the character sheet.  A dossier on paper: the picked person's portrait, numbers, and three tabs.  Ability tiles and attacks roll a d20 into the tray at the bottom. -#}
-      <figure class="shot lp lp-sheet-frame" data-slot="IMG-03" data-lp="sheet" data-tab="abilities" role="group" aria-label="Character sheet preview. Pick a tab, then tap an ability or an attack to roll.">
-        <div class="lp-sheets lp-rise lp-rise-1">
-          {%- for c in roster %}
-          <article class="o-paper lp-sheet{% if not loop.first %} is-off{% endif %}" id="lp-sheet-{{ c.id }}" data-sheet aria-label="{{ c.name }}">
-            <span class="lp-sheet-art"><img src="{{ url_for('static', filename='assets/landing/' ~ c.img ~ '-full.webp') }}" alt="" width="600" height="800" loading="lazy" decoding="async"></span>
-            <div class="lp-sheet-body">
-              <header class="lp-sheet-head">
-                <p class="lp-sheet-name">{{ c.name }}</p>
-                <p class="lp-sheet-class">{% if c.key %}{{ class_icon(c.key) }}{% endif %}{{ c.cls }} · Level 1<span class="lp-kind lp-kind--{{ c.kind }}">{{ 'Player' if c.kind == 'pc' else 'NPC' }}</span></p>
-              </header>
-              <ul class="lp-vitals">
-                <li>{{ stat_icon('hp') }}<b>{{ c.hp }}</b><span>HP</span></li>
-                <li>{{ stat_icon('ac') }}<b>{{ c.ac }}</b><span>AC</span></li>
-                <li><b>{{ c.spd }}</b><span>ft</span></li>
-              </ul>
-              <div class="lp-tabs" role="tablist" aria-label="{{ c.name }}, sheet sections">
-                {%- for t in [('abilities', 'Abilities'), ('attacks', 'Attacks'), ('notes', 'Notes')] %}
-                <button type="button" class="lp-tab" role="tab" id="lp-tab-{{ c.id }}-{{ t[0] }}" data-tab="{{ t[0] }}" aria-controls="lp-pane-{{ c.id }}-{{ t[0] }}" aria-selected="{{ 'true' if loop.first else 'false' }}" tabindex="{{ 0 if loop.first else -1 }}">{{ t[1] }}</button>
-                {%- endfor %}
-              </div>
-              <div class="lp-panes">
-                <div class="lp-pane" role="tabpanel" id="lp-pane-{{ c.id }}-abilities" aria-labelledby="lp-tab-{{ c.id }}-abilities" data-pane="abilities">
-                  <ul class="lp-abil">
-                    {%- for sc in c.abil %}
-                    {%- set mod = ((sc - 10) // 2) %}
-                    <li><button type="button" class="lp-abil-btn" data-roll="check" data-mod="{{ mod }}" data-label="{{ abil_names[loop.index0][1] }} check" aria-label="Roll a {{ abil_names[loop.index0][1] }} check, {{ '%+d' % mod }}"><span class="lp-abil-key">{{ abil_names[loop.index0][0] }}</span><b>{{ sc }}</b><span class="lp-abil-mod">{{ '%+d' % mod }}</span></button></li>
-                    {%- endfor %}
-                  </ul>
-                  <p class="lp-prof"><span>Proficient</span> {{ c.prof }}</p>
-                </div>
-                <div class="lp-pane" role="tabpanel" id="lp-pane-{{ c.id }}-attacks" aria-labelledby="lp-tab-{{ c.id }}-attacks" data-pane="attacks">
-                  <ul class="lp-atks">
-                    {%- for k in c.atk %}
-                    <li class="lp-atk"><span class="lp-atk-name">{{ k.n }}<small>{{ k.type }}</small></span>
-                      <button type="button" class="lp-atk-btn" data-roll="hit" data-mod="{{ k.hit }}" data-label="{{ k.n }}, attack" aria-label="Roll {{ k.n }} to hit, plus {{ k.hit }}">{{ '%+d' % k.hit }}<span>to hit</span></button>
-                      <button type="button" class="lp-atk-btn" data-roll="damage" data-dice="{{ k.dmg }}" data-label="{{ k.n }}, damage" aria-label="Roll {{ k.n }} damage, {{ k.dmg }}">{{ k.dmg }}<span>damage</span></button>
-                    </li>
-                    {%- endfor %}
-                  </ul>
-                </div>
-                <div class="lp-pane" role="tabpanel" id="lp-pane-{{ c.id }}-notes" aria-labelledby="lp-tab-{{ c.id }}-notes" data-pane="notes">
-                  {%- if c.quote %}<p class="lp-quote">“{{ c.quote }}”</p>{% endif %}
-                  <p class="lp-note">{{ c.note }}</p>
-                  {%- if c.kind == 'npc' %}<p class="lp-hidden-note">{{ stat_icon('eye') }}Hidden from players</p>{% endif %}
-                </div>
-              </div>
-              <div class="lp-roll" aria-live="polite" data-roll-tray>{{ die_icon() }}<span class="lp-roll-text">Tap an ability or an attack to roll a d20.</span></div>
-            </div>
-          </article>
-          {%- endfor %}
-        </div>
-      </figure>
-      {#- IMG-04: the character library, "Your characters".  Six cards to pick from; the one you pick opens in the sheet above.  Filter by Player or NPC; the round button adds a character to the campaign. -#}
-      <figure class="shot lp lp-shelf-frame" data-slot="IMG-04" data-lp="shelf" role="group" aria-label="Character library preview. Pick a card to open it in the sheet, filter by player or NPC, and add characters to the campaign.">
-        <div class="lp-shelf">
-          <header class="lp-shelf-head lp-rise lp-rise-2">
-            <p class="lp-shelf-title">Your characters <span class="lp-shelf-count" data-shelf-count>{{ roster | length }}</span></p>
-            <div class="lp-filter" role="radiogroup" aria-label="Show">
-              {%- for f in [('all', 'All'), ('pc', 'Players'), ('npc', 'NPCs')] %}
-              <button type="button" class="lp-chip" role="radio" data-filter="{{ f[0] }}" aria-checked="{{ 'true' if loop.first else 'false' }}" tabindex="{{ 0 if loop.first else -1 }}">{{ f[1] }}</button>
+    <div class="shot-stack">
+      {#- IMG-03 and IMG-04 in one frame (DL-192; before that, a sheet over a library, DL-187).  A dark green frame with the tabs on its top edge, the paper dossier with the character's whole art standing on it,
+          and the party along the bottom (the library: pick someone and the sheet opens, the arrows step through, a pill on the sheet puts them in the campaign).  The tabs, the sheet, the art and the party float
+          above the frame on their own layers, and the script leans the whole thing with the mouse, exactly as in section 01.  An ability tile or the attack rolls a d20 into the tray at the bottom of the sheet.
+          The sheets are the tutorial's people; each shows one attack.  Without the script the frame is flat and still works as markup (the first character, the first tab). -#}
+      <figure class="shot lp lp-char" data-slot="IMG-03" data-lp="sheet" data-tab="abilities" role="group" aria-label="Character sheet preview. Pick a character along the bottom, pick a tab, then tap an ability or the attack to roll.">
+        <div class="lp-persp" data-persp>
+        <div class="lp-tilt" data-tilt>
+          <div class="lp-ch-board" aria-hidden="true"><span class="lp-sheen" data-sheen></span></div>
+          <div class="lp-ch-deck">
+            <div class="lp-ch-tabs lp-in lp-in-1" role="tablist" aria-label="Sheet sections" data-depth="6">
+              {%- for t in [('abilities', 'Abilities', 'dices'), ('attacks', 'Attack', 'swords'), ('notes', 'Notes', 'scroll-text')] %}
+              <button type="button" class="lp-tab" role="tab" id="lp-tab-{{ t[0] }}" data-tab="{{ t[0] }}" aria-controls="lp-pane-kael-{{ t[0] }}" aria-selected="{{ 'true' if loop.first else 'false' }}" tabindex="{{ 0 if loop.first else -1 }}">{{ icon(t[2]) }}{{ t[1] }}</button>
               {%- endfor %}
             </div>
-          </header>
-          <ul class="lp-cards lp-rise lp-rise-3" role="radiogroup" aria-label="Characters">
-            {%- for c in roster %}
-            {%- set in_camp = (c.kind == 'pc') %}
-            <li class="lp-card{% if loop.first %} is-picked{% endif %}" data-kind="{{ c.kind }}">
-              <button type="button" class="lp-card-pick" role="radio" aria-checked="{{ 'true' if loop.first else 'false' }}" tabindex="{{ 0 if loop.first else -1 }}" data-for="lp-sheet-{{ c.id }}" aria-controls="lp-sheet-{{ c.id }}">
-                <span class="lp-card-art"><img src="{{ url_for('static', filename='assets/landing/' ~ c.img ~ '.webp') }}" alt="" width="144" height="144" loading="lazy" decoding="async"></span>
-                <span class="lp-card-name">{{ c.name }}</span>
-                <span class="lp-card-meta">{{ c.cls }} · 1</span>
-              </button>
-              <button type="button" class="lp-add" aria-pressed="{{ 'true' if in_camp else 'false' }}" aria-label="{{ c.name ~ ' is in The Ashen Road' if in_camp else 'Add ' ~ c.name ~ ' to The Ashen Road' }}" data-name="{{ c.name }}"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path class="lp-add-plus" d="M8 3.2v9.6M3.2 8h9.6"/><path class="lp-add-check" d="M3.6 8.4l3 3 5.8-6.4"/></svg></button>
-            </li>
-            {%- endfor %}
-          </ul>
-          <p class="lp-shelf-foot lp-rise lp-rise-4"><span data-shelf-note>4 of 6 are in The Ashen Road</span></p>
+            <div class="lp-cast lp-cast-sheet lp-in lp-in-2" aria-hidden="true" data-depth="0.5"></div>
+            <div class="lp-sheets lp-in lp-in-2" data-depth="10">
+              {%- for c in roster %}
+              <article class="o-paper lp-sheet{% if not loop.first %} is-off{% endif %}" id="lp-sheet-{{ c.id }}" data-sheet aria-label="{{ c.name }}">
+                {%- if c.key %}<span class="lp-sigil" aria-hidden="true">{{ class_icon(c.key) }}</span>{% endif %}
+                <div class="lp-sheet-body">
+                  <header class="lp-sheet-head">
+                    <div class="lp-sheet-id">
+                      <p class="lp-sheet-name">{{ c.name }}</p>
+                      <p class="lp-sheet-class">{% if c.key %}{{ class_icon(c.key) }}{% endif %}{{ c.cls }} · Level 1<span class="lp-kind lp-kind--{{ c.kind }}">{{ 'Player' if c.kind == 'pc' else 'NPC' }}</span></p>
+                    </div>
+                    {%- set in_camp = (c.kind == 'pc') %}
+                    <button type="button" class="lp-join" aria-pressed="{{ 'true' if in_camp else 'false' }}" aria-label="{{ c.name ~ ' is in The Ashen Road' if in_camp else 'Add ' ~ c.name ~ ' to The Ashen Road' }}" data-name="{{ c.name }}">{{ icon('check') }}{{ icon('plus') }}<span class="lp-join-text">{{ 'In campaign' if in_camp else 'Add to campaign' }}</span></button>
+                  </header>
+                  <ul class="lp-vitals">
+                    <li>{{ stat_icon('hp') }}<b>{{ c.hp }}</b><span>HP</span></li>
+                    <li>{{ stat_icon('ac') }}<b>{{ c.ac }}</b><span>AC</span></li>
+                    <li><b>{{ c.spd }}</b><span>ft</span></li>
+                  </ul>
+                  <div class="lp-panes">
+                    <div class="lp-pane" role="tabpanel" id="lp-pane-{{ c.id }}-abilities" aria-labelledby="lp-tab-abilities" data-pane="abilities">
+                      <ul class="lp-abil">
+                        {%- for sc in c.abil %}
+                        {%- set mod = ((sc - 10) // 2) %}
+                        <li><button type="button" class="lp-abil-btn" data-roll="check" data-mod="{{ mod }}" data-label="{{ abil_names[loop.index0][1] }} check" aria-label="Roll a {{ abil_names[loop.index0][1] }} check, {{ '%+d' % mod }}"><span class="lp-abil-key">{{ abil_names[loop.index0][0] }}</span><b>{{ sc }}</b><span class="lp-abil-mod">{{ '%+d' % mod }}</span></button></li>
+                        {%- endfor %}
+                      </ul>
+                      <p class="lp-prof"><span>Proficient</span> {{ c.prof }}</p>
+                    </div>
+                    <div class="lp-pane" role="tabpanel" id="lp-pane-{{ c.id }}-attacks" aria-labelledby="lp-tab-attacks" data-pane="attacks">
+                      {%- set k = c.atk[0] %}
+                      <div class="lp-atk"><span class="lp-atk-name">{{ k.n }}<small>{{ k.type }}</small></span>
+                        <button type="button" class="lp-atk-btn" data-roll="hit" data-mod="{{ k.hit }}" data-label="{{ k.n }}, attack" aria-label="Roll {{ k.n }} to hit, plus {{ k.hit }}">{{ '%+d' % k.hit }}<span>to hit</span></button>
+                        <button type="button" class="lp-atk-btn" data-roll="damage" data-dice="{{ k.dmg }}" data-label="{{ k.n }}, damage" aria-label="Roll {{ k.n }} damage, {{ k.dmg }}">{{ k.dmg }}<span>damage</span></button>
+                      </div>
+                    </div>
+                    <div class="lp-pane" role="tabpanel" id="lp-pane-{{ c.id }}-notes" aria-labelledby="lp-tab-notes" data-pane="notes">
+                      {%- if c.quote %}<p class="lp-quote">“{{ c.quote }}”</p>{% endif %}
+                      <p class="lp-note">{{ c.note }}</p>
+                      {%- if c.kind == 'npc' %}<p class="lp-hidden-note">{{ stat_icon('eye') }}Hidden from players</p>{% endif %}
+                    </div>
+                  </div>
+                  <div class="lp-roll" aria-live="polite" data-roll-tray>{{ die_icon() }}<span class="lp-roll-text">Tap an ability or the attack to roll a d20.</span></div>
+                </div>
+              </article>
+              {%- endfor %}
+            </div>
+            <div class="lp-figs lp-in lp-in-2" aria-hidden="true" data-depth="14">
+              {%- for c in roster %}<span class="lp-fig{% if not loop.first %} is-off{% endif %}" data-for="lp-sheet-{{ c.id }}"><img src="{{ url_for('static', filename='assets/landing/' ~ c.img ~ '-full.webp') }}" alt="" width="600" height="800" loading="lazy" decoding="async"></span>{% endfor %}
+            </div>
+            <div class="lp-dock-bed" aria-hidden="true"></div>
+            <div class="lp-cast lp-cast-dock lp-in lp-in-3" aria-hidden="true" data-depth="0.5">{% for c in roster %}{% if c.kind == 'npc' and not loop.first and loop.previtem.kind == 'pc' %}<b></b>{% endif %}<i></i>{% endfor %}</div>
+            <div class="lp-dock lp-in lp-in-3" data-depth="7">
+              <button type="button" class="lp-nav" data-step="-1" aria-label="Previous character">{{ icon('chevron-left') }}</button>
+              <ul class="lp-pms" role="radiogroup" aria-label="Your characters">
+                {%- for c in roster %}
+                {%- if c.kind == 'npc' and not loop.first and loop.previtem.kind == 'pc' %}
+                <li class="lp-pms-gap" role="presentation" aria-hidden="true"></li>
+                {%- endif %}
+                <li class="lp-pm-item" data-in="{{ 'true' if c.kind == 'pc' else 'false' }}">
+                  <button type="button" class="lp-pm" role="radio" aria-checked="{{ 'true' if loop.first else 'false' }}" tabindex="{{ 0 if loop.first else -1 }}" data-for="lp-sheet-{{ c.id }}" aria-controls="lp-sheet-{{ c.id }}" aria-label="{{ c.name }}, {{ c.cls }}"><img src="{{ url_for('static', filename='assets/landing/' ~ c.img ~ '.webp') }}" alt="" width="144" height="144" loading="lazy" decoding="async"></button>
+                  <span class="lp-pm-mark" aria-hidden="true">{{ icon('check') }}</span>
+                </li>
+                {%- endfor %}
+              </ul>
+              <button type="button" class="lp-nav" data-step="1" aria-label="Next character">{{ icon('chevron-right') }}</button>
+            </div>
+          </div>
+        </div>
         </div>
       </figure>
     </div>

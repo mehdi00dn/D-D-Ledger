@@ -70,7 +70,7 @@ def test_headings_in_order_and_images_have_alt_or_are_hidden(visitor):
 def test_empty_frames_name_their_slot(visitor):
     html = visitor.get('/').get_data(as_text=True)
     slots = re.findall(r'data-slot="(IMG-[0-9a-c]+)"', html)
-    assert {'IMG-01', 'IMG-02', 'IMG-03', 'IMG-04', 'IMG-05', 'IMG-06'} <= set(slots)
+    assert {'IMG-01', 'IMG-02', 'IMG-03', 'IMG-05', 'IMG-06'} <= set(slots)                  # IMG-04 (the library) was folded into IMG-03's frame in DL-192
     for frame in re.findall(r'<figure[^>]*data-slot[^>]*>', html):
         # an empty frame is hidden from assistive tech; a frame that holds a working preview (DL-186 and on) is a named group instead
         assert 'aria-hidden="true"' in frame or ('role="group"' in frame and 'aria-label="' in frame), frame
@@ -190,14 +190,13 @@ def test_the_campaign_preview_is_a_working_dashboard(visitor):
     assert all('alt=' in i for i in re.findall(r'<img\b[^>]*>', frame)) and ' style="' not in frame
 
 
-def test_the_character_section_is_a_sheet_and_a_library(visitor):
-    """DL-187: section 02 is two parts. IMG-03 is a character sheet (tabs, ability tiles and attacks that roll into a tray); IMG-04 is the library
-    (a radio group of cards that opens the sheet, a filter, and a toggle that adds to the campaign). Each part works on its own markup, with no script."""
+def test_the_character_section_is_one_frame_with_a_sheet_and_a_party(visitor):
+    """DL-192 (two cards before that, DL-187): section 02 is one frame.  Tabs on its top edge, the paper dossier (ability tiles and one attack that roll into a tray), the character's whole art on a layer
+    of its own, and the party along the bottom (a radio group that opens the sheet, arrows that step through, a pill on the sheet that adds the character to the campaign).  It floats and leans like section 01."""
     html = visitor.get('/').get_data(as_text=True)
     sec = html[html.index('aria-labelledby="character-title"'):html.index('<!-- 06 ')]
-    for slot in ('IMG-03', 'IMG-04'):
-        assert f'data-slot="{slot}"' in sec
-    assert 'shot--empty' not in sec and 'data-lp="sheet"' in sec and 'data-lp="shelf"' in sec
+    assert 'data-slot="IMG-03"' in sec and 'data-slot="IMG-04"' not in sec                          # the library (IMG-04) is the party along the bottom of this frame now
+    assert 'shot--empty' not in sec and 'data-lp="sheet"' in sec and 'data-lp="shelf"' not in sec
     names = ('Kael Thorne', 'Sera Veyl', 'Thalric Stonefist', 'Nyx', 'Goblin Minion', 'Goblin Warrior')
     sheets = re.findall(r'<article class="o-paper lp-sheet([^"]*)" id="(lp-sheet-[a-z]+)"[^>]*aria-label="([^"]+)"', sec)
     assert [n for _c, _i, n in sheets] == list(names)                                               # six sheets, the tutorial's people
@@ -205,22 +204,30 @@ def test_the_character_section_is_a_sheet_and_a_library(visitor):
     kael = sec[sec.index('id="lp-sheet-kael"'):sec.index('id="lp-sheet-sera"')]
     assert 'Fighter' in kael and '<b>12</b>' in kael and '<b>19</b>' in kael and '<b>30</b>' in kael   # HP, AC and speed
     assert re.findall(r'<b>(\d+)</b><span class="lp-abil-mod">([+\u2212-]?\d+)</span>', kael) == [('16', '+3'), ('12', '+1'), ('14', '+2'), ('10', '+0'), ('10', '+0'), ('10', '+0')]
-    assert kael.count('role="tab"') == 3 and kael.count('role="tabpanel"') == 3 and 'aria-selected="true"' in kael
+    assert kael.count('role="tabpanel"') == 3 and kael.count('aria-labelledby="lp-tab-') == 3
+    assert sec.count('role="tablist"') == 1 and sec.count('role="tab"') == 3 and sec.count('aria-selected="true"') == 1     # the tabs are shared, on the frame's top edge
     assert kael.count('data-roll="check"') == 6 and kael.count('data-roll="hit"') == 1 and kael.count('data-roll="damage"') == 1
+    assert sec.count('class="lp-atk"') == 6                                                          # one attack each, nothing more
     assert 'data-roll-tray' in kael and 'aria-live="polite"' in kael                                 # a roll lands in a live region
     goblin = sec[sec.index('id="lp-sheet-gminion"'):sec.index('id="lp-sheet-gwarrior"')]
     assert 'Hidden from players' in goblin and 'NPC' in goblin and 'Hidden from players' not in kael  # an NPC's notes are the DM's, hidden
-    radios = re.findall(r'<button type="button" class="lp-card-pick" role="radio"[^>]*>', sec)
+    # the party along the bottom
+    radios = re.findall(r'<button type="button" class="lp-pm" role="radio"[^>]*>', sec)
     assert len(radios) == 6 and sum('aria-checked="true"' in r for r in radios) == 1 and sum('tabindex="0"' in r for r in radios) == 1
     ids = {i for _c, i, _n in sheets}
     assert all(re.search(r'aria-controls="(lp-sheet-[a-z]+)"', r).group(1) in ids for r in radios)
-    assert sec.count('role="radiogroup"') == 2 and sec.count('data-filter="') == 3                   # the cards and the Player/NPC filter
-    adds = re.findall(r'<button type="button" class="lp-add" aria-pressed="(true|false)"', sec)
-    assert adds == ['true'] * 4 + ['false'] * 2 and '4 of 6 are in The Ashen Road' in sec            # the four players are in the campaign, the goblins are not
-    # the sheet shows the whole of each character's art (their full image, with no background), not a crop of the face
-    arts = re.findall(r'<article class="o-paper lp-sheet[^"]*" id="lp-sheet-([a-z]+)".*?<span class="lp-sheet-art"><img src="[^"]*assets/landing/([a-z-]+?)-full\.webp', sec, re.S)
-    assert [a[0] for a in arts] == ['kael', 'sera', 'thalric', 'nyx', 'gminion', 'gwarrior'] and len(arts) == 6
+    assert sec.count('role="radiogroup"') == 1 and 'aria-label="Previous character"' in sec and 'aria-label="Next character"' in sec
+    joins = re.findall(r'<button type="button" class="lp-join" aria-pressed="(true|false)"', sec)
+    assert joins == ['true'] * 4 + ['false'] * 2 and sec.count('data-in="true"') == 4                # the four players are in the campaign, the goblins are not
+    # each character's whole art (their full image, with no background) stands on a layer of its own
+    figs = re.findall(r'<span class="lp-fig[^"]*" data-for="lp-sheet-([a-z]+)"><img src="[^"]*assets/landing/([a-z-]+?)-full\.webp', sec)
+    assert [f[0] for f in figs] == ['kael', 'sera', 'thalric', 'nyx', 'gminion', 'gwarrior']
     assert all('alt=' in i for i in re.findall(r'<img\b[^>]*>', sec)) and ' style="' not in sec
+    # the depth: the tabs, the sheet, the art and the party float above the frame, and two shadows stay on it; the script leans the stage
+    assert 'data-persp' in sec and 'data-tilt' in sec and 'data-sheen' in sec
+    depths = re.findall(r'<div class="[^"]*"[^>]*\bdata-depth="([0-9.]+)"', sec)
+    assert sorted(depths, key=float) == ['0.5', '0.5', '6', '7', '10', '14']
+    assert sec.count('lp-cast ') == 2 and html.count('css/landing-character.css') == 1
 
 
 def test_every_preview_image_is_served(visitor):
@@ -230,7 +237,7 @@ def test_every_preview_image_is_served(visitor):
     for src in srcs:
         r = visitor.get(src)
         assert r.status_code == 200 and r.headers['Content-Type'].startswith('image/'), src
-    for path in ('/static/css/landing-previews.css', '/static/js/landing-previews.js'):
+    for path in ('/static/css/landing-previews.css', '/static/css/landing-campaign.css', '/static/css/landing-character.css', '/static/js/landing-previews.js'):
         assert visitor.get(path).status_code == 200, path
     css = visitor.get('/static/css/landing-previews.css').get_data(as_text=True)
     assert 'prefers-reduced-motion' in css                                                      # motion respects the setting
