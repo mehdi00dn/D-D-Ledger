@@ -26,9 +26,9 @@
   {'id': 'nyx', 'name': 'Nyx', 'key': 'rogue', 'cls': 'Rogue', 'hp': 10, 'ac': 14, 'img': 'nyx'},
 ] %}
 {% set quests = [
-  {'text': 'Complete the encounter', 'done': True},
-  {'text': 'Explore the ruins', 'done': False},
-  {'text': 'Recover the stolen goods', 'done': False},
+  {'text': 'Complete the encounter', 'note': 'Defeat the goblin raiders.', 'done': True},
+  {'text': 'Explore the ruins', 'note': 'Search the ancient keep.', 'done': False},
+  {'text': 'Recover the stolen goods', 'note': 'Find the missing shipment.', 'done': False},
 ] %}
 {#- DL-187: section 02. The same tutorial people, with their real numbers (hit points, armor class, speed, ability scores, attacks) and the first line of their notes.
     The two goblins are the tutorial's NPCs: their notes are the DM's stat block lines, hidden from players. Demo data only. -#}
@@ -94,6 +94,13 @@
 {%- else %}<path d="M12 2.8l7.6 2.6v6.1c0 4.7-3 8.2-7.6 9.9-4.6-1.7-7.6-5.2-7.6-9.9V5.4z"/><path class="lp-stat-cut" d="M12 5.6v13.2c3.2-1.5 5.1-4.1 5.1-7.4V7.3z"/>{%- endif -%}
 </svg>
 {%- endmacro %}
+{#- DL-191: two small drawings for the campaign card: the compass rose beside the campaign's name, and the four-point spark on the Inspiration badge -#}
+{% macro compass_rose() -%}
+<svg class="lp-compass" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="32" cy="32" r="29.5"/><circle cx="32" cy="32" r="24" stroke-width="0.8" opacity="0.65"/><path d="M32 3.5 36.6 27.4 60.5 32 36.6 36.6 32 60.5 27.4 36.6 3.5 32 27.4 27.4Z"/><path d="M14.5 14.5 27.6 27.6M49.5 14.5 36.4 27.6M14.5 49.5 27.6 36.4M49.5 49.5 36.4 36.4" stroke-width="0.9"/><circle cx="32" cy="32" r="2.4" fill="currentColor" stroke="none"/></svg>
+{%- endmacro %}
+{% macro spark() -%}
+<svg class="lp-spark" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M12 2.5c.7 5.2 2.8 7.3 9.5 9.5-6.7 2.2-8.8 4.3-9.5 9.5-.7-5.2-2.8-7.3-9.5-9.5 6.7-2.2 8.8-4.3 9.5-9.5z"/></svg>
+{%- endmacro %}
 {#- a d20, for the roll tray -#}
 {% macro die_icon() -%}
 <svg class="lp-die" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2.2l8.6 4.9v9.8L12 21.8l-8.6-4.9V7.1z"/><path class="lp-die-line" d="M12 2.2l8.6 14.7H3.4zM3.4 7.1L12 21.8l8.6-14.7M3.4 16.9h17.2"/></svg>
@@ -117,6 +124,7 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/public.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/landing.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/landing-previews.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/landing-campaign.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/landing-battle.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/landing-map.css') }}">
 <script nonce="{{ csp_nonce() }}">document.documentElement.classList.add('js');</script>
@@ -192,46 +200,62 @@
         <li>Track campaign details without losing sight of the bigger picture.</li>
       </ul>
     </div>
-    {#- IMG-02: the campaign dashboard in miniature: one wide card, a painted cover with the campaign's name and its party, then the picked hero's card and the quest list.
-        Pick a portrait and the card changes; tick a quest and the progress follows.  The people are the tutorial campaign's. -#}
-    <figure class="shot lp" data-slot="IMG-02" data-lp="campaign" role="group" aria-label="Campaign preview. Pick a party member to see their card, and tick off quests.">
-      <div class="lp-scene">
-      <div class="lp-cover">
-        <header class="lp-head lp-rise lp-rise-1">
-          <p class="lp-scene-title">The Ashen Road</p>
-          <span class="lp-orn" aria-hidden="true"></span>
-        </header>
-        <div class="lp-rail lp-rise lp-rise-2" role="radiogroup" aria-label="Party members">
-          {%- for m in party %}
-          <button type="button" class="lp-rail-btn" role="radio" aria-checked="{{ 'true' if loop.first else 'false' }}" aria-label="{{ m.name }}" aria-controls="lp-hero-{{ m.id }}" tabindex="{{ 0 if loop.first else -1 }}"><img src="{{ url_for('static', filename='assets/landing/' ~ m.img ~ '.webp') }}" alt="" width="144" height="144" loading="lazy" decoding="async"></button>
-          {%- endfor %}
-        </div>
-      </div>
-      <div class="lp-main">
-        <div class="lp-heroes lp-rise lp-rise-3">
-        {%- for m in party %}
-        <article class="o-paper lp-hero{% if not loop.first %} is-off{% endif %}" id="lp-hero-{{ m.id }}" data-hero-card aria-label="{{ m.name }}">
-          <span class="lp-hero-art"><img src="{{ url_for('static', filename='assets/landing/' ~ m.img ~ '-card.webp') }}" alt="" width="300" height="300" loading="lazy" decoding="async"></span>
-          <div class="lp-hero-body">
-            <p class="lp-hero-name">{{ m.name }}</p>
-            <p class="lp-hero-class">{{ class_icon(m.key) }}{{ m.cls }} · Level 1</p>
-            <ul class="lp-chips"><li>{{ stat_icon('hp') }}<b>{{ m.hp }}</b> HP</li><li>{{ stat_icon('ac') }}<b>{{ m.ac }}</b> AC</li></ul>
-          </div>
-        </article>
-        {%- endfor %}
-        </div>
-        <section class="lp-quests lp-rise lp-rise-4" aria-labelledby="lp-quests-title">
-          <header class="lp-quests-head">
-            <p class="lp-quests-title" id="lp-quests-title">Quests</p>
-            <span class="lp-rule" aria-hidden="true"><span class="lp-rule-fill"></span></span>
-            <p class="lp-count" data-steps aria-live="polite">{{ quests | selectattr('done') | list | length }} / {{ quests | length }}</p>
+    {#- IMG-02: the campaign dashboard in miniature (DL-186, redone in DL-191).  One wide frame with a painted cover, the campaign's name, its next session and DM, and the party.
+        Three pieces float above the frame on their own layers (the party, the hero's card, the quest list); the script tilts the whole thing a few degrees with the mouse and the
+        layers slide against each other.  Pick a portrait and the card changes; tick a quest and the progress follows.  The people are the tutorial campaign's.  Without the script the
+        frame is flat and still shows its first state; the cast shadows under the floating pieces are in the markup, so it still reads as layered. -#}
+    <figure class="shot lp lp-camp" data-slot="IMG-02" data-lp="campaign" role="group" aria-label="Campaign preview. Pick a party member to see their card, and tick off quests.">
+      <div class="lp-persp" data-persp>
+      <div class="lp-tilt" data-tilt>
+        <div class="lp-board" aria-hidden="true"><span class="lp-paint"></span><span class="lp-sheen" data-sheen></span></div>
+        <div class="lp-deck">
+          <header class="lp-top lp-in lp-in-1">
+            <div class="lp-brand">
+              {{ compass_rose() }}
+              <span class="lp-vrule" aria-hidden="true"></span>
+              <div class="lp-titles">
+                <p class="lp-scene-title">The Ashen Road</p>
+                <p class="lp-scene-sub">A journey through fallen kingdoms and forgotten secrets.</p>
+              </div>
+            </div>
+            <p class="lp-session"><span class="lp-session-item">{{ icon('calendar') }}Next session: Sat</span><span class="lp-session-sep" aria-hidden="true"></span><span class="lp-session-item">{{ icon('user') }}DM: Aldric</span></p>
           </header>
-          <ul class="lp-steps">
-            {%- for q in quests %}
-            <li><label class="lp-step"><input type="checkbox"{% if q.done %} checked{% endif %}><span class="lp-ring" aria-hidden="true"></span><span class="lp-step-text">{{ q.text }}</span></label></li>
+          <div class="lp-cast lp-cast-rail lp-in lp-in-2" aria-hidden="true" data-depth="0.5">{% for m in party %}<i></i>{% endfor %}</div>
+          <div class="lp-rail lp-in lp-in-2" role="radiogroup" aria-label="Party members" data-depth="7">
+            {%- for m in party %}
+            <button type="button" class="lp-rail-btn" role="radio" aria-checked="{{ 'true' if loop.first else 'false' }}" aria-label="{{ m.name }}" aria-controls="lp-hero-{{ m.id }}" tabindex="{{ 0 if loop.first else -1 }}"><img src="{{ url_for('static', filename='assets/landing/' ~ m.img ~ '.webp') }}" alt="" width="144" height="144" loading="lazy" decoding="async"></button>
             {%- endfor %}
-          </ul>
-        </section>
+          </div>
+          <div class="lp-cast lp-cast-hero lp-in lp-in-3" aria-hidden="true" data-depth="0.5"></div>
+          <div class="lp-heroes lp-in lp-in-3" data-depth="10">
+          {%- for m in party %}
+          <article class="o-paper lp-hero{% if not loop.first %} is-off{% endif %}" id="lp-hero-{{ m.id }}" data-hero-card aria-label="{{ m.name }}">
+            <span class="lp-hero-art"><img src="{{ url_for('static', filename='assets/landing/' ~ m.img ~ '-card.webp') }}" alt="" width="300" height="300" loading="lazy" decoding="async"></span>
+            <div class="lp-hero-body">
+              <p class="lp-hero-name">{{ m.name }}</p>
+              <p class="lp-hero-class">{{ class_icon(m.key) }}{{ m.cls }} · Level 1</p>
+              <ul class="lp-vital"><li>{{ stat_icon('hp') }}<b>{{ m.hp }}</b><span>HP</span></li><li>{{ stat_icon('ac') }}<b>{{ m.ac }}</b><span>AC</span></li></ul>
+              <ul class="lp-badges"><li>{{ icon('star') }}+2 Prof.</li><li>{{ spark() }}Inspiration</li></ul>
+              <a class="lp-view" href="#character-title">View character {{ icon('arrow-left') }}</a>
+            </div>
+          </article>
+          {%- endfor %}
+          </div>
+          <div class="lp-cast lp-cast-quests lp-in lp-in-4" aria-hidden="true" data-depth="0.5"></div>
+          <section class="lp-quests lp-in lp-in-4" aria-labelledby="lp-quests-title" data-depth="8.5">
+            <header class="lp-quests-head">
+              <span class="lp-quests-tile" aria-hidden="true">{{ icon('book-open') }}</span>
+              <p class="lp-quests-title" id="lp-quests-title">Quests</p>
+              <span class="lp-rule" aria-hidden="true"><span class="lp-rule-fill"></span></span>
+              <p class="lp-count" data-steps aria-live="polite">{{ quests | selectattr('done') | list | length }} / {{ quests | length }}</p>
+            </header>
+            <ul class="lp-steps">
+              {%- for q in quests %}
+              <li><label class="lp-step"><input type="checkbox"{% if q.done %} checked{% endif %}><span class="lp-ring" aria-hidden="true"></span><span class="lp-step-text"><b>{{ q.text }}</b><span>{{ q.note }}</span></span><span class="lp-line" aria-hidden="true"></span></label></li>
+              {%- endfor %}
+            </ul>
+          </section>
+        </div>
       </div>
       </div>
     </figure>

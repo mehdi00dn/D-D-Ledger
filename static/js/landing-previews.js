@@ -1,4 +1,4 @@
-// DL-186, DL-187, DL-188, DL-189: the landing page previews.  Small working scenes from the product that fill the frames on the home page.  Demo data only: every control
+// DL-186, DL-187, DL-188, DL-189, DL-191: the landing page previews.  Small working scenes from the product that fill the frames on the home page.  Demo data only: every control
 // changes state in this page and nothing is saved, sent or read.  Without this script a preview still shows its first state (the markup carries it);
 // the script only makes it respond.  Pieces are found by data-lp="name" and set up one at a time, so one that is missing from the page, or one that
 // breaks, never stops the rest.
@@ -25,6 +25,90 @@
   // A tick on the meter: --p is the fill, 0 to 1.
   function paintMeter(meter, done, total) {
     if (meter) meter.style.setProperty('--p', total ? (done / total).toFixed(3) : '0');
+  }
+
+  // -- 01, DL-191: the campaign card's lean.  With a mouse (and no reduced motion) the frame tips a few degrees toward the pointer, and the three floating layers (the party,
+  //    the hero's card, the quests) slide against it by their height above it, which is what makes them look lifted.  The shadows they cast stay on the frame.
+  //    The motion is one critically damped spring on the pointer's position (x and y, -1 to 1), so it eases in, never overshoots, and can be re-aimed at any moment without a jolt.
+  //    Only transforms are written, and only to the stage and the layers.  The frame is "live" (3D transforms set, layers promoted) from the pointer's arrival until the spring has settled
+  //    back at rest, then every inline style is removed again so the resting card is drawn flat and crisp.  Touch screens, no-hover devices and reduced motion never tilt. --
+  function tilt(root) {
+    var persp = $$('[data-persp]', root)[0], stage = $$('[data-tilt]', root)[0], sheen = $$('[data-sheen]', root)[0];
+    if (!persp || !stage) return;
+
+    var TURN_X = 7;          // degrees of left/right lean at the frame's edge
+    var TURN_Y = 5;          // degrees of up/down lean
+    var RESPONSE = 0.6;      // seconds for the lean to settle: longer is floatier
+    var PERSPECTIVE = 2.4;   // the viewing distance, in frame widths: larger is flatter
+    var SLIDE = 0.55;        // pixels a layer slides at full lean, for each percent of the frame's width it floats above it
+
+    var layers = $$('[data-depth]', root).map(function (el) { return { el: el, d: parseFloat(el.getAttribute('data-depth')) || 0, z: 0, k: 1 }; });
+    var s = { x: 0, y: 0 }, v = { x: 0, y: 0 }, t = { x: 0, y: 0 };       // where it is, how fast it is moving, where it is heading
+    var omega = 2 * Math.PI / RESPONSE;
+    var live = false, raf = 0, last = 0, w = 0, h = 0;
+
+    function allowed() {
+      return window.matchMedia('(hover: hover) and (pointer: fine)').matches && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    }
+    function clamp(n) { return n < -1 ? -1 : n > 1 ? 1 : n; }
+
+    function engage() {
+      w = persp.offsetWidth; h = persp.offsetHeight;
+      var p = w * PERSPECTIVE;
+      persp.style.perspective = p.toFixed(1) + 'px';
+      layers.forEach(function (l) {
+        l.z = l.d / 100 * w;
+        l.k = 1 - l.z / p;     // each layer is shrunk about the vanishing point by exactly what the perspective will magnify it, so at rest it sits where the flat layout put it
+        l.el.style.transformOrigin = (w / 2 - l.el.offsetLeft).toFixed(1) + 'px ' + (h / 2 - l.el.offsetTop).toFixed(1) + 'px';
+      });
+      root.classList.add('is-live');
+      live = true;
+    }
+    function release() {
+      persp.style.perspective = '';
+      stage.style.transform = '';
+      layers.forEach(function (l) { l.el.style.transform = ''; l.el.style.transformOrigin = ''; });
+      root.classList.remove('is-live');
+      live = false;
+    }
+    function apply() {
+      stage.style.transform = 'rotateX(' + (-s.y * TURN_Y).toFixed(3) + 'deg) rotateY(' + (s.x * TURN_X).toFixed(3) + 'deg)';
+      layers.forEach(function (l) {
+        l.el.style.transform = 'translate3d(' + (s.x * l.d * SLIDE).toFixed(2) + 'px,' + (s.y * l.d * SLIDE).toFixed(2) + 'px,' + l.z.toFixed(1) + 'px) scale(' + l.k.toFixed(5) + ')';
+      });
+      if (sheen) sheen.style.transform = 'translate3d(' + (s.x * w * 0.42).toFixed(1) + 'px,' + (s.y * h * 0.35).toFixed(1) + 'px,0)';
+    }
+    function step(dt) {      // small fixed steps, so a slow frame cannot make the spring unstable
+      var n = Math.max(1, Math.ceil(dt * 120)), dd = dt / n;
+      for (var i = 0; i < n; i++) {
+        v.x += (-omega * omega * (s.x - t.x) - 2 * omega * v.x) * dd; s.x += v.x * dd;
+        v.y += (-omega * omega * (s.y - t.y) - 2 * omega * v.y) * dd; s.y += v.y * dd;
+      }
+    }
+    function frame(now) {
+      raf = 0;
+      step(Math.min((now - last) / 1000, 0.05));
+      last = now;
+      var still = Math.abs(s.x - t.x) < 0.0004 && Math.abs(s.y - t.y) < 0.0004 && Math.abs(v.x) < 0.0004 && Math.abs(v.y) < 0.0004;
+      if (!still) { apply(); raf = requestAnimationFrame(frame); return; }
+      s.x = t.x; s.y = t.y; v.x = 0; v.y = 0;
+      if (t.x === 0 && t.y === 0) release(); else apply();       // settled at rest: back to flat.  Settled while the pointer is still: hold the lean, and stop spending frames.
+    }
+    function kick() { if (!raf) { last = performance.now(); raf = requestAnimationFrame(frame); } }
+
+    function aim(e) {
+      if (e.pointerType === 'touch' || !allowed()) return;
+      var r = root.getBoundingClientRect();     // the figure itself never moves, so this is steady while the stage leans
+      var over = e.target && e.target.closest && e.target.closest('button, a, label');
+      var calm = over ? 0.35 : 1;               // over a control the lean eases off, so the thing being aimed at barely moves under the pointer
+      t.x = clamp((e.clientX - r.left) / r.width * 2 - 1) * calm;
+      t.y = clamp((e.clientY - r.top) / r.height * 2 - 1) * calm;
+      if (!live) engage();
+      kick();
+    }
+    root.addEventListener('pointerenter', aim);
+    root.addEventListener('pointermove', aim);
+    root.addEventListener('pointerleave', function () { t.x = 0; t.y = 0; if (live) kick(); });
   }
 
   var pieces = {};
@@ -69,6 +153,8 @@
     }
     boxes.forEach(function (b) { b.addEventListener('change', tally); });
     tally();
+
+    tilt(root);
   };
 
   var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;

@@ -151,7 +151,8 @@ def test_the_header_and_footer_are_the_shared_ones(visitor):
 
 
 def test_the_campaign_preview_is_a_working_dashboard(visitor):
-    """DL-186: IMG-02 is one wide dashboard card: a cover with the campaign's name and the party (a radio group), the picked hero's card, and three quests."""
+    """DL-186, DL-191: IMG-02 is one wide dashboard card: a cover with the campaign's name and the party (a radio group), the picked hero's card, and three quests,
+    with the party, the card and the quests floating above the frame."""
     html = visitor.get('/').get_data(as_text=True)
     frame = html[html.index('data-slot="IMG-02"'):html.index('<!-- 05 ')]
     assert 'shot--empty' not in frame and 'data-lp="campaign"' in frame
@@ -167,12 +168,25 @@ def test_the_campaign_preview_is_a_working_dashboard(visitor):
     for r in radios:
         assert re.search(r'aria-controls="(lp-hero-[a-z]+)"', r).group(1) in {i for _c, i in cards}
     first = frame[frame.index('id="lp-hero-kael"'):frame.index('id="lp-hero-sera"')]             # Kael is the first card: Fighter, level 1, 12 HP, 19 AC
-    assert 'Fighter · Level 1' in first and '<b>12</b> HP' in first and '<b>19</b> AC' in first
+    assert 'Fighter · Level 1' in first and '<b>12</b><span>HP</span>' in first and '<b>19</b><span>AC</span>' in first
+    assert '+2 Prof.' in first and 'Inspiration' in first and 'href="#character-title"' in first                 # DL-191: the badges, and a way on to the character section
+    assert 'id="character-title"' in html                                                                          # ...which exists on the page
     boxes = re.findall(r'<input type="checkbox"[^>]*>', frame)
     assert len(boxes) == 3 and sum('checked' in b for b in boxes) == 1                           # three quests, real checkboxes, one done at first
     assert 'class="lp-quests' in frame and '>1 / 3<' in frame                                    # the count matches the markup's first state
     for gone in ('lp-mission', 'lp-stamp', 'lp-inlay', 'lp-pill'):                               # the first version's layers are gone
         assert gone not in frame, gone
+    # DL-191: the redesign.  The compass, the campaign's subtitle, next session and DM; every quest has a line under it.
+    assert 'class="lp-compass"' in frame and 'A journey through fallen kingdoms and forgotten secrets.' in frame
+    assert 'Next session: Sat' in frame and 'DM: Aldric' in frame
+    for note in ('Defeat the goblin raiders.', 'Search the ancient keep.', 'Find the missing shipment.'):
+        assert note in frame, note
+    # ...and the depth.  Three layers float above the frame (the party, the hero's card, the quests), each with a cast shadow that stays on the frame; the script tilts the stage.
+    assert 'data-persp' in frame and 'data-tilt' in frame and 'data-sheen' in frame
+    floating = re.findall(r'<(?:div|section)[^>]*\bdata-depth="([0-9.]+)"', frame)
+    assert sorted(floating, key=float) == ['0.5', '0.5', '0.5', '7', '8.5', '10']                                  # three casts on the frame, three layers above it
+    assert frame.count('lp-cast ') == 3 and 'aria-hidden="true"' in frame[frame.index('lp-cast-hero'):frame.index('lp-cast-hero') + 80]
+    assert html.count('css/landing-campaign.css') == 1
     assert all('alt=' in i for i in re.findall(r'<img\b[^>]*>', frame)) and ' style="' not in frame
 
 

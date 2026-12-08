@@ -1,4 +1,4 @@
-# Landing page previews (DL-186 to DL-190)
+# Landing page previews (DL-186 to DL-191)
 
 The empty image frames on the home page (`templates/landing.html`) are filled with small working scenes from the product instead of screenshots,
 one section per task. They are composed for the page, not copied from the app: the painted world behind, paper cards from the app's own material
@@ -8,6 +8,7 @@ Everything is demo data: nothing is saved, sent or read from the server, and a v
 ## Files
 
 - `static/css/landing-previews.css`: loaded after `landing.css`. Every class starts with `lp-`.
+- `static/css/landing-campaign.css` (DL-191): section 01 only, loaded after `landing-previews.css`. Before DL-191 its rules lived in `landing-previews.css`.
 - `static/js/landing-previews.js`: deferred. Pieces are found by `data-lp="name"` and set up one at a time inside a `try`, so one that breaks never stops the others.
 - `static/assets/landing/*.webp`: the tutorial party's portraits (the tutorial export's avatars, resized to 144px webp).
 - The tutorial party and its text (`party`) and a class icon macro (`class_icon`) sit at the top of `landing.html`.
@@ -29,18 +30,30 @@ descendants, never the container itself.
 - Framing and edges: a scene gets a rounder frame (20px) than a plain screenshot (12px, `landing.css`), with a hairline, a light top edge and layered shadows. Anything inset from the frame is concentric with it (the brass inlay line is the frame radius minus the border minus its inset), paper cards get a hairline and the light catching their top edge, and portraits get a hairline rim so their edge never looks cut out.
 - Changing what a card shows is a CSS transition, never a keyframe, so it can be interrupted and retargeted when someone clicks through quickly.
 
-## 01, Keep the story organized (DL-186, third version)
+## 01, Keep the story organized (DL-191, fourth version)
 
-IMG-02 is the campaign dashboard in miniature: **one wide, rounded card**, not layers. Top, a painted cover (the valley, under a light scrim that fades into the card's base)
-with the campaign's name, **The Ashen Road**, a hairline with a brass diamond under it, and the party as a row of round portraits (a radio group: click, or the arrow keys,
-Home and End). Below, on the card's dark base, two panels: the picked hero's card on paper (portrait that melts into the paper, name, class icon · Level 1, HP and AC chips; Kael is
-Fighter · Level 1, 12 HP, 19 AC) and the **Quests** panel on dark glass: three real checkboxes ("Complete the encounter" is done at first, "Explore the ruins", "Recover the stolen goods"),
-a count (`1 / 3`) and a brass rule between the title and the count that fills as quests are done (`--p`, default 0.333 so the first state needs no script). All three done: the count and rule turn brass.
-Narrow frames (under 560px, measured on the frame) stack the two panels.
+IMG-02 is the campaign dashboard in miniature, redone from the Ashen Road concept image. **One dark frame** (`.lp-board`, rounded, with the valley painting under a scrim that melts into the base)
+and **three pieces floating above it**: the party's round portraits, the hero's paper card and the Quests panel. On the frame itself: a brass compass rose, a hairline, **The Ashen Road** with its
+subtitle (*A journey through fallen kingdoms and forgotten secrets.*), and a small pill top right (*Next session: Sat | DM: Aldric*, demo data).
 
-The campaign is a demo ("The Ashen Road"), the party and their portraits are the tutorial campaign's. `*-card.webp` (300px) are the card portraits; `<name>.webp` (144px) the round ones.
-Details that keep it feeling like the app: the selected portrait gets a brass ring and lifts 3px; quest rows take a hover wash; the check ring presses in on `:active` (all 150 to 260ms,
-transform, opacity and colour only, ease-out, off under reduced motion); picking a hero cross-fades the stacked cards (a transition, so it can be interrupted).
+- **The party** is a radio group (click, or arrow keys, Home and End) lined up under the title. **The hero's card** (portrait melting into the paper, name, class icon · Level 1, HP and AC, two badges, *+2 Prof.* and
+  *Inspiration*, and a *View character* link that scrolls to section 02, the character sheet; Kael is Fighter · Level 1, 12 HP, 19 AC). **Quests**: a book tile, the title, a progress bar and `1 / 3`, then three real
+  checkboxes on a timeline, each with a line under it (Defeat the goblin raiders. / Search the ancient keep. / Find the missing shipment.). The line from a ring down to the next fills in once that quest is done.
+  All three done: the count and bar turn brass. Under 560px (measured on the frame) the pieces stack; under 620px the pill drops under the title.
+- **Depth.** The figure is only a stage; the frame is its own element, because a clipped (`overflow: hidden`) frame would flatten everything inside it. Each piece is a layer with `data-depth`
+  (the party 7, the card 10, the quests 8.5, in percent of the frame's width above it). Each piece has a **cast shadow**: an empty box in the same grid cell, left on the frame's plane (`data-depth="0.5"`).
+  A shadow that rode with its card would look like a glow; these stay behind when the card slides over them. That alone makes a flat, untilted card read as layered (no script, touch screens, reduced motion).
+- **The lean** (`tilt()` in `landing-previews.js`). With a mouse and no reduced motion, the stage tips up to 7° left/right and 5° up/down toward the pointer, and each layer also slides a few pixels by its depth. A soft light
+  (`data-sheen`) follows the pointer across the frame. One **critically damped spring** (0.6 s) drives the pointer's position, so it eases in, never overshoots and can be re-aimed mid-motion without a jolt;
+  it is not a 150 to 240 ms ease-out like the other motion on the page, because it follows the pointer rather than answering a click. Only `transform` is written, and only to the stage and the layers.
+  Perspective is 2.4 frame widths; each layer is shrunk about the vanishing point by exactly what the perspective magnifies it, so at rest it sits where the flat layout puts it. The frame is "live"
+  (`.is-live`: 3D transforms set, `will-change` on) from the pointer's arrival until the spring settles at rest, then every inline style is removed so the resting card is flat and crisp.
+  Over a button, link or label the lean eases to 35%, so the thing being aimed at barely moves under the pointer. Touch, no-hover devices and `prefers-reduced-motion: reduce` never tilt.
+- **Entrance.** The layers rise in with the individual `translate` property (not `transform`, which the script owns once the frame is live).
+
+The campaign is a demo, the party and their portraits are the tutorial campaign's. `*-card.webp` (300px) are the card portraits; `<name>.webp` (144px) the round ones. The compass rose and the four-point spark
+are the two small drawings that are not from the app's icon set (everything else reuses `_icons.html` and the class sprite). Details that keep it feeling like the app: the selected portrait gets a brass ring and lifts 3px; quest rows take a hover wash; the check
+ring presses in on `:active`; picking a hero cross-fades the stacked cards (a transition, so it can be interrupted).
 
 ## 02, Bring characters to life (DL-187)
 
