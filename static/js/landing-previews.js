@@ -27,7 +27,7 @@
     if (meter) meter.style.setProperty('--p', total ? (done / total).toFixed(3) : '0');
   }
 
-  // -- 01 and 02, DL-191 and DL-192: the lean (the campaign card, and the character frame).  With a mouse (and no reduced motion) the frame tips a few degrees toward the pointer, and the three floating layers (the party,
+  // -- 01, 02 and 03, DL-191, DL-192 and DL-194: the lean (the campaign card, the character frame and the battle tracker).  With a mouse (and no reduced motion) the frame tips a few degrees toward the pointer, and the three floating layers (the party,
   //    the hero's card, the quests) slide against it by their height above it, which is what makes them look lifted.  The shadows they cast stay on the frame.
   //    The motion is one critically damped spring on the pointer's position (x and y, -1 to 1), so it eases in, never overshoots, and can be re-aimed at any moment without a jolt.
   //    Only transforms are written, and only to the stage and the layers.  The frame is "live" (3D transforms set, layers promoted) from the pointer's arrival until the spring has settled
@@ -285,7 +285,7 @@
     tilt(root);
   };
 
-  // -- 03: the battle tracker.  Pick who you are acting on, then Damage or Heal (the bar and the number move, a rust trail shows what was lost, a number rises off the row);
+  // -- 03: the battle tracker (DL-194: floating pieces, no turn track any more; the brass turn row is the marker).  Pick who you are acting on, then Damage or Heal (the bar and the number move, a rust trail shows what was lost, a number rises off the row);
   //    toggle conditions; Next turn moves the brass marker down the order and the track above it, and starts a new round when it wraps.  An NPC at 0 is down; a player at 0
   //    makes a death save at the start of their turn (three passes: stable, three fails: gone), takes a fail from damage, and is back up with any healing.  Everything is said in the log. --
   pieces.battle = function (root) {
@@ -295,7 +295,7 @@
     var roundEl = $$('[data-round]', root)[0];
     var elapsedEl = $$('[data-elapsed]', root)[0];
     var targetEl = $$('[data-target]', root)[0];
-    var statsEl = $$('[data-target-stats]', root)[0];
+    var hpEl = $$('[data-target-hp]', root)[0], acEl = $$('[data-target-ac]', root)[0];
     var targetImg = $$('[data-target-img]', root)[0];
     var logEl = $$('[data-log]', root)[0];
     var logText = $$('[data-log-text]', root)[0];
@@ -398,7 +398,8 @@
     function drawControls() {
       var h = hero[sel];
       if (targetEl) targetEl.textContent = h.name;
-      if (statsEl) statsEl.textContent = h.hp + ' of ' + h.max + ' hit points \u00b7 AC ' + h.ac;
+      if (hpEl) hpEl.textContent = h.hp + ' of ' + h.max;
+      if (acEl) acEl.textContent = h.ac;
       var img = $$('img', picks[sel])[0];
       if (targetImg && img) targetImg.src = img.getAttribute('src');
       condBtns.forEach(function (b) { b.setAttribute('aria-pressed', h.conds[b.getAttribute('data-cond')] ? 'true' : 'false'); });
@@ -534,6 +535,8 @@
     hero.forEach(function (h, i) { draw(i, true); });
     drawControls();
     drawTrack();
+
+    tilt(root);
   };
 
   // -- 04: the map.  The tutorial's map and grid (22 by 11 squares of 5 ft).  Move: drag a token (it follows the pointer and eases onto its square on release; the arrow keys move it one square);

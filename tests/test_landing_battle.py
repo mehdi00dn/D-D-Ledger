@@ -1,4 +1,5 @@
-"""DL-188: section 03 of the landing page, the battle tracker preview (IMG-05).  The first state is in the markup, so it reads without a script."""
+"""DL-188, DL-194: section 03 of the landing page, the battle tracker preview (IMG-05).  The first state is in the markup, so it reads without a script.
+DL-194 redid it as a frame with four pieces floating above it (the paper header, the order, the Acting on panel, the log bar) that the script leans with the mouse."""
 import re
 
 import pytest
@@ -32,13 +33,24 @@ def test_the_battle_preview_is_a_working_tracker(visitor):
     radios = re.findall(r'<button type="button" class="lp-who-pick" role="radio"[^>]*>', frame)
     assert len(radios) == 6 and sum('aria-checked="true"' in r for r in radios) == 1 and sum('tabindex="0"' in r for r in radios) == 1
     assert 'role="radiogroup"' in frame and 'data-next' in frame and '<b data-round>2</b>' in frame and 'data-elapsed>6 seconds in<' in frame
-    assert frame.count('<li class="is-now"></li>') == 1 and frame.count('<li') >= 12                                  # the turn track: one segment per combatant, the first is now
+    assert 'lp-track' not in frame                                                                                       # DL-194: the turn track is gone; the lit row is the marker
     assert 'data-apply="damage"' in frame and 'data-apply="heal"' in frame and 'type="number"' in frame
     assert len(re.findall(r'data-cond="[A-Za-z]+" aria-pressed="(?:true|false)"', frame)) == 4
     assert 'data-cond="Prone">' in frame and 'lp-cond--blood' in frame                                                  # the Warrior is prone and, at 5 of 10, bloodied
     assert frame.count('class="lp-saves"') == 4                                                                          # death saves are for the players
-    assert 'aria-live="polite" data-log' in frame and 'data-target-stats' in frame
+    assert 'aria-live="polite" data-log' in frame and 'data-target-hp' in frame and 'data-target-ac' in frame           # who the panel is about, with their hit points and armor class
     assert all('alt=' in i for i in re.findall(r'<img\b[^>]*>', frame)) and ' style="' not in frame
+
+
+def test_the_battle_preview_floats_and_leans(visitor):
+    """DL-194: a stage, a frame, and four layers above it (header 6, order 10, panel 12, log 6), each with a shadow cast on the frame; the script leans it like sections 01 and 02."""
+    html = visitor.get('/').get_data(as_text=True)
+    frame = _frame(html)
+    assert 'data-persp' in frame and 'data-tilt' in frame and 'data-sheen' in frame and 'class="lp-bt-board"' in frame
+    depths = re.findall(r'<(?:header|section|div)[^>]*\bdata-depth="([0-9.]+)"', frame)
+    assert sorted(depths, key=float) == ['0.5', '0.5', '0.5', '0.5', '6', '6', '10', '12']
+    assert frame.count('lp-cast ') == 4 and all(f'lp-cast-{n} ' in frame for n in ('head', 'order', 'detail', 'log'))
+    assert 'Spells' not in frame and 'Disengage' not in frame                                                            # the concept's extras are not in the app, so not here
 
 
 def test_the_battle_preview_uses_the_apps_own_icons(visitor):
@@ -63,6 +75,6 @@ def test_the_battle_preview_has_its_own_stylesheet_and_script_hook(visitor):
     html = visitor.get('/').get_data(as_text=True)
     assert 'css/landing-battle.css' in html
     r = visitor.get('/static/css/landing-battle.css')
-    assert r.status_code == 200 and b'.lp-tracker' in r.data and b'.lp-hp-bar' in r.data and b'.lp-medal' in r.data
+    assert r.status_code == 200 and b'.lp-bt-board' in r.data and b'.lp-hp-bar' in r.data and b'.lp-medal' in r.data
     js = visitor.get('/static/js/landing-previews.js').data
     assert b'pieces.battle' in js and b'deathSave' in js

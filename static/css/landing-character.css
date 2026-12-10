@@ -195,7 +195,7 @@
 
 /* ---------- Narrow frames (the frame, not the window, is measured) ---------- */
 @container (max-width: 560px) {
-  .lp-char { --ch-art: 38%; }
+  .lp-persp { --ch-art: 38%; }                                                              /* set on a descendant: a container query cannot style the container itself */
   .lp-sheet-body { padding: 16px 14px 14px 2px; gap: 9px; }
   .lp-sigil { display: none; }
   .lp-vitals { gap: 5px; }
@@ -219,5 +219,5 @@
   .lp-dock { grid-template-columns: minmax(0, 1fr); padding-inline: 6px; }
 }
 @container (max-width: 340px) {
-  .lp-char { --ch-tok: 34px; --ch-tok-gap: 5px; }                                         /* six portraits and the hairline still fit the bed on the narrowest phones */
+  .lp-persp { --ch-tok: 34px; --ch-tok-gap: 5px; }                                         /* six portraits and the hairline still fit the bed on the narrowest phones */
 }
