@@ -291,7 +291,7 @@
   pieces.battle = function (root) {
     var rows = $$('.lp-who', root);
     var picks = $$('.lp-who-pick', root);
-    var segs = $$('.lp-track li', root);
+    var segs = $$('.lp-medal-ring path', root);                           // the ring around the round number: one arc a combatant, lit up to whose turn it is
     var roundEl = $$('[data-round]', root)[0];
     var elapsedEl = $$('[data-elapsed]', root)[0];
     var targetEl = $$('[data-target]', root)[0];

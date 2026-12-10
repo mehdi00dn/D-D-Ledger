@@ -43,13 +43,15 @@ def test_the_battle_preview_is_a_working_tracker(visitor):
 
 
 def test_the_battle_preview_floats_and_leans(visitor):
-    """DL-194: a stage, a frame, and four layers above it (header 6, order 10, panel 12, log 6), each with a shadow cast on the frame; the script leans it like sections 01 and 02."""
+    """DL-194: a stage, a frame, and four layers above it (the header, the order, the Acting on panel and the log bar, all at the same height, 10), each with a shadow cast on the frame; the script leans it like sections 01 and 02."""
     html = visitor.get('/').get_data(as_text=True)
     frame = _frame(html)
     assert 'data-persp' in frame and 'data-tilt' in frame and 'data-sheen' in frame and 'class="lp-bt-board"' in frame
     depths = re.findall(r'<(?:header|section|div)[^>]*\bdata-depth="([0-9.]+)"', frame)
-    assert sorted(depths, key=float) == ['0.5', '0.5', '0.5', '0.5', '6', '6', '10', '12']
+    assert sorted(depths, key=float) == ['0.5'] * 4 + ['10'] * 4
     assert frame.count('lp-cast ') == 4 and all(f'lp-cast-{n} ' in frame for n in ('head', 'order', 'detail', 'log'))
+    ring = frame[frame.index('class="lp-medal-ring"'):frame.index('</svg>', frame.index('class="lp-medal-ring"'))]
+    assert ring.count('<path') == 6 and ring.count('class="is-now"') == 1                                              # the ring round the round number: an arc for each combatant, the first is up
     assert 'Spells' not in frame and 'Disengage' not in frame                                                            # the concept's extras are not in the app, so not here
 
 

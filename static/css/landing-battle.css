@@ -45,11 +45,17 @@
 .lp-tr-head::after { content: ''; position: absolute; inset: 0 0 0 36%; background: var(--bg-valley) 72% 38% / cover no-repeat; opacity: 0.2; filter: sepia(0.75) saturate(0.55); pointer-events: none;
   -webkit-mask-image: linear-gradient(90deg, transparent, #000 75%); mask-image: linear-gradient(90deg, transparent, #000 75%); }
 .lp-tr-head > * { position: relative; z-index: 1; }
-.lp-medal { position: relative; display: grid; place-items: center; align-content: center; inline-size: 56px; aspect-ratio: 1; border-radius: 50%;
-  background: radial-gradient(circle at 32% 26%, #353d33, var(--oak-charcoal-700) 70%);
+.lp-medal { position: relative; display: grid; place-items: center; inline-size: 66px; aspect-ratio: 1; border-radius: 50%;
+  background: radial-gradient(circle at 32% 24%, #3b4439, var(--oak-charcoal-700) 72%);
   box-shadow: 0 0 0 2px var(--oak-brass-500), 0 0 0 5px rgba(185, 154, 87, 0.22), inset 0 1px 2px rgba(255, 255, 255, 0.14), 0 9px 16px -7px rgba(0, 0, 0, 0.65); }
-.lp-medal small { font: 600 8px/1 var(--font-body); letter-spacing: 0.16em; text-transform: uppercase; color: rgba(237, 228, 207, 0.72); }
-.lp-medal b { display: block; margin-block-start: 1px; font: 500 1.6rem/1 var(--font-display); font-variant-numeric: tabular-nums; color: var(--oak-brass-300); }
+/* the ring around the number is the turn track: one arc for each combatant, dim for those still to act, brass for those who have, and lit for whose turn it is */
+.lp-medal-ring { position: absolute; inset: 3px; inline-size: calc(100% - 6px); block-size: calc(100% - 6px); overflow: visible; }
+.lp-medal-ring path { fill: none; stroke: rgba(237, 228, 207, 0.2); stroke-width: 3.2; stroke-linecap: round; }
+.lp-medal-ring path.is-past { stroke: rgba(210, 181, 116, 0.55); }
+.lp-medal-ring path.is-now { stroke: var(--oak-brass-300); filter: drop-shadow(0 0 3px rgba(241, 210, 122, 0.85)); }
+.lp-medal-core { position: relative; display: grid; place-items: center; align-content: center; }
+.lp-medal small { font: 600 7.5px/1 var(--font-body); letter-spacing: 0.18em; text-transform: uppercase; color: rgba(237, 228, 207, 0.74); }
+.lp-medal b { display: block; margin-block-start: 1px; font: 500 1.85rem/1 var(--font-display); font-variant-numeric: tabular-nums; color: var(--oak-brass-300); }
 .lp-tr-name { font: 500 clamp(1.4rem, 4.8cqi, 1.9rem)/1.05 var(--font-display); letter-spacing: -0.015em; color: var(--paper-ink); }
 .lp-tr-sub { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; margin-block-start: 5px; font-size: 12.5px; font-weight: 600; color: var(--paper-ink-dim); }
 .lp-next { display: inline-flex; align-items: center; gap: 8px; padding: 10px 14px 10px 17px; border: 1px solid var(--oak-brass-500); border-radius: 12px; background: var(--oak-charcoal-700); font: 600 14px/1.1 var(--font-body); color: var(--oak-parchment-50); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; white-space: nowrap;
@@ -171,11 +177,11 @@
 .lp-cond-btn[aria-pressed="true"] .lp-ico { color: var(--oak-brass-300); }
 
 /* ---- the log: a dark bar, one line (it is the live region), and an icon that says what kind of thing just happened ---- */
-.lp-logbar { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 4px 14px; padding: 10px 14px; border: 1px solid rgba(237, 228, 207, 0.16); border-radius: var(--bt-card-r);
+.lp-logbar { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; align-content: center; gap: 3px; padding: 9px 16px; border: 1px solid rgba(237, 228, 207, 0.16); border-radius: var(--bt-card-r); text-align: center;
   background: linear-gradient(180deg, #343b31, #262c24); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 1px 2px rgba(0, 0, 0, 0.4); color: var(--oak-parchment-200); }
-.lp-log-label { padding-block-start: 0.2em; font: 600 10.5px/1.4 var(--font-body); letter-spacing: 0.12em; text-transform: uppercase; color: var(--oak-brass-300); white-space: nowrap; }
-.lp-log { display: flex; align-items: flex-start; gap: 8px; min-block-size: calc(2 * 1.4em); font-size: 12.5px; line-height: 1.4; color: rgba(237, 228, 207, 0.86); }
-.lp-log .lp-ico { margin-block-start: 0.18em; inline-size: 14px; block-size: 14px; color: var(--oak-brass-300); }
+.lp-log-label { font: 600 10.5px/1.4 var(--font-body); letter-spacing: 0.12em; text-transform: uppercase; color: var(--oak-brass-300); white-space: nowrap; }
+.lp-log { display: flex; align-items: center; justify-content: center; gap: 8px; inline-size: 100%; min-block-size: calc(2 * 1.4em); font-size: 12.5px; line-height: 1.4; text-align: center; color: rgba(237, 228, 207, 0.86); }
+.lp-log .lp-ico { inline-size: 14px; block-size: 14px; color: var(--oak-brass-300); }
 .lp-log.is-dmg .lp-ico { color: #e08a7a; }
 .lp-log.is-heal .lp-ico { color: #9dbd92; }
 @media (hover: hover) {
@@ -186,6 +192,7 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  .lp-medal-ring path { transition: stroke 260ms ease; }
   .lp-who, .lp-who-pick, .lp-who-init, .lp-cond-btn { transition: background-color 200ms ease, box-shadow 200ms ease, color 160ms ease, border-color 160ms ease; }
   .lp-who-art, .lp-who-name { transition: opacity 240ms ease, filter 240ms ease; }
   .lp-hp-bar i { transition: transform 320ms var(--lp-ease), background-color 240ms ease; }
@@ -216,8 +223,8 @@
 @container (max-width: 520px) {
   .lp-persp { --hp-w: 78px; }
   .lp-tr-head { gap: 11px; }
-  .lp-medal { inline-size: 50px; }
-  .lp-medal b { font-size: 1.4rem; }
+  .lp-medal { inline-size: 58px; }
+  .lp-medal b { font-size: 1.6rem; }
   .lp-who-pick { grid-template-columns: 34px 36px minmax(0, 1fr) var(--hp-w); gap: 8px; padding-inline: 6px 8px; }
   .lp-who-init { inline-size: 34px; block-size: 34px; }
   .lp-who-art { inline-size: 36px; }
