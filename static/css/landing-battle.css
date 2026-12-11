@@ -40,22 +40,16 @@
 .lp-detail { grid-area: detail; }
 .lp-logbar { grid-area: log; }
 
-/* ---- the header: the round medallion, the encounter, and the button that moves the order.  A faint painting fades in behind the button, as the concept's ruin does. ---- */
-.lp-tr-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: 11px 14px; overflow: hidden; }
+/* ---- the header: the round, the encounter, and the button that moves the order.  A faint painting fades in behind the button, as the concept's ruin does. ---- */
+.lp-tr-head { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: 11px 16px 11px 18px; overflow: hidden; }
 .lp-tr-head::after { content: ''; position: absolute; inset: 0 0 0 36%; background: var(--bg-valley) 72% 38% / cover no-repeat; opacity: 0.2; filter: sepia(0.75) saturate(0.55); pointer-events: none;
   -webkit-mask-image: linear-gradient(90deg, transparent, #000 75%); mask-image: linear-gradient(90deg, transparent, #000 75%); }
 .lp-tr-head > * { position: relative; z-index: 1; }
-.lp-medal { position: relative; display: grid; place-items: center; inline-size: 66px; aspect-ratio: 1; border-radius: 50%;
-  background: radial-gradient(circle at 32% 24%, #3b4439, var(--oak-charcoal-700) 72%);
-  box-shadow: 0 0 0 2px var(--oak-brass-500), 0 0 0 5px rgba(185, 154, 87, 0.22), inset 0 1px 2px rgba(255, 255, 255, 0.14), 0 9px 16px -7px rgba(0, 0, 0, 0.65); }
-/* the ring around the number is the turn track: one arc for each combatant, dim for those still to act, brass for those who have, and lit for whose turn it is */
-.lp-medal-ring { position: absolute; inset: 3px; inline-size: calc(100% - 6px); block-size: calc(100% - 6px); overflow: visible; }
-.lp-medal-ring path { fill: none; stroke: rgba(237, 228, 207, 0.2); stroke-width: 3.2; stroke-linecap: round; }
-.lp-medal-ring path.is-past { stroke: rgba(210, 181, 116, 0.55); }
-.lp-medal-ring path.is-now { stroke: var(--oak-brass-300); filter: drop-shadow(0 0 3px rgba(241, 210, 122, 0.85)); }
-.lp-medal-core { position: relative; display: grid; place-items: center; align-content: center; }
-.lp-medal small { font: 600 7.5px/1 var(--font-body); letter-spacing: 0.18em; text-transform: uppercase; color: rgba(237, 228, 207, 0.74); }
-.lp-medal b { display: block; margin-block-start: 1px; font: 500 1.85rem/1 var(--font-display); font-variant-numeric: tabular-nums; color: var(--oak-brass-300); }
+/* the round, as type: a small label over a big numeral, then a hairline, then the encounter's name (the same arrangement as the compass, hairline and title of section 01) */
+.lp-round { display: grid; justify-items: center; gap: 3px; min-inline-size: 46px; }
+.lp-round small { font: 600 9.5px/1 var(--font-body); letter-spacing: 0.2em; text-transform: uppercase; color: var(--paper-ink-dim); }
+.lp-round b { font: 500 2.7rem/0.9 var(--font-display); font-variant-numeric: tabular-nums; letter-spacing: -0.02em; color: var(--paper-accent-ink); }
+.lp-round-rule { align-self: stretch; inline-size: 1px; min-block-size: 2.6em; background: linear-gradient(180deg, rgba(98, 70, 30, 0), rgba(98, 70, 30, 0.38) 22%, rgba(98, 70, 30, 0.38) 78%, rgba(98, 70, 30, 0)); }
 .lp-tr-name { font: 500 clamp(1.4rem, 4.8cqi, 1.9rem)/1.05 var(--font-display); letter-spacing: -0.015em; color: var(--paper-ink); }
 .lp-tr-sub { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; margin-block-start: 5px; font-size: 12.5px; font-weight: 600; color: var(--paper-ink-dim); }
 .lp-next { display: inline-flex; align-items: center; gap: 8px; padding: 10px 14px 10px 17px; border: 1px solid var(--oak-brass-500); border-radius: 12px; background: var(--oak-charcoal-700); font: 600 14px/1.1 var(--font-body); color: var(--oak-parchment-50); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; white-space: nowrap;
@@ -192,7 +186,6 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .lp-medal-ring path { transition: stroke 260ms ease; }
   .lp-who, .lp-who-pick, .lp-who-init, .lp-cond-btn { transition: background-color 200ms ease, box-shadow 200ms ease, color 160ms ease, border-color 160ms ease; }
   .lp-who-art, .lp-who-name { transition: opacity 240ms ease, filter 240ms ease; }
   .lp-hp-bar i { transition: transform 320ms var(--lp-ease), background-color 240ms ease; }
@@ -200,7 +193,7 @@
   .lp-next, .lp-btn, .lp-step-btn { transition: transform 160ms var(--lp-ease), background-color 160ms ease; }
   .lp-next:active, .lp-btn:active, .lp-step-btn:active { transform: scale(0.96); }
   .lp-who-pick:active { transform: scale(0.99); }
-  .lp-medal b.is-new { animation: lp-round 360ms var(--lp-ease); }
+  .lp-round b.is-new { animation: lp-round 360ms var(--lp-ease); }
   .lp-delta { animation: lp-float 800ms var(--lp-ease) both; }
   .lp-log.is-new .lp-log-text { animation: lp-log 260ms var(--lp-ease); }
   .lp-pips s { transition: background-color 180ms ease; }
@@ -223,8 +216,8 @@
 @container (max-width: 520px) {
   .lp-persp { --hp-w: 78px; }
   .lp-tr-head { gap: 11px; }
-  .lp-medal { inline-size: 58px; }
-  .lp-medal b { font-size: 1.6rem; }
+  .lp-round { min-inline-size: 40px; }
+  .lp-round b { font-size: 2.3rem; }
   .lp-who-pick { grid-template-columns: 34px 36px minmax(0, 1fr) var(--hp-w); gap: 8px; padding-inline: 6px 8px; }
   .lp-who-init { inline-size: 34px; block-size: 34px; }
   .lp-who-art { inline-size: 36px; }
@@ -236,7 +229,7 @@
   .lp-persp { --hp-w: 66px; }
   .lp-order-panel { padding-inline: 12px 6px; }
   .lp-who-name { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: 0.96rem; line-height: 1.1; }   /* a long name takes a second line instead of being cut */
-  .lp-tr-head { grid-template-columns: auto minmax(0, 1fr); }
+  .lp-tr-head { grid-template-columns: auto auto minmax(0, 1fr); }
   .lp-next { grid-column: 1 / -1; justify-content: center; }
   .lp-side { display: none; }
   .lp-logbar { grid-template-columns: minmax(0, 1fr); }
