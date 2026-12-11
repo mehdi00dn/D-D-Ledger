@@ -50,8 +50,7 @@ def test_the_battle_preview_floats_and_leans(visitor):
     depths = re.findall(r'<(?:header|section|div)[^>]*\bdata-depth="([0-9.]+)"', frame)
     assert sorted(depths, key=float) == ['0.5'] * 4 + ['10'] * 4
     assert frame.count('lp-cast ') == 4 and all(f'lp-cast-{n} ' in frame for n in ('head', 'order', 'detail', 'log'))
-    ring = frame[frame.index('class="lp-medal-ring"'):frame.index('</svg>', frame.index('class="lp-medal-ring"'))]
-    assert ring.count('<path') == 6 and ring.count('class="is-now"') == 1                                              # the ring round the round number: an arc for each combatant, the first is up
+    assert '<div class="lp-round"><small>Round</small><b data-round>2</b></div>' in frame and 'lp-medal' not in frame      # the round is type, a label over a numeral, not a medallion
     assert 'Spells' not in frame and 'Disengage' not in frame                                                            # the concept's extras are not in the app, so not here
 
 
@@ -77,6 +76,6 @@ def test_the_battle_preview_has_its_own_stylesheet_and_script_hook(visitor):
     html = visitor.get('/').get_data(as_text=True)
     assert 'css/landing-battle.css' in html
     r = visitor.get('/static/css/landing-battle.css')
-    assert r.status_code == 200 and b'.lp-bt-board' in r.data and b'.lp-hp-bar' in r.data and b'.lp-medal' in r.data
+    assert r.status_code == 200 and b'.lp-bt-board' in r.data and b'.lp-hp-bar' in r.data and b'.lp-round' in r.data
     js = visitor.get('/static/js/landing-previews.js').data
     assert b'pieces.battle' in js and b'deathSave' in js
