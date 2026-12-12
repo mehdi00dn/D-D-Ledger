@@ -1,15 +1,35 @@
 /* DL-189: the landing page's map preview (section 04, IMG-06).  The map editor in miniature: the tutorial's own map and grid, tokens you can drag (they snap to the squares), a ruler that reads in
    squares and feet, and fog of war you can reveal or cover; the DM sees through the fog, a player does not.  The tools and their icons are the editor's own (templates/_icons.html), the fog is
-   the editor's colour.  Demo data only (nothing is saved or sent).  Loaded after landing-battle.css, whose .lp frame, easing, entrance classes and .lp-filter/.lp-chip it uses.  No inline styles
+   the editor's colour.  Demo data only (nothing is saved or sent).  Loaded after landing-battle.css, whose .lp frame and easing it uses.  DL-195: built like sections 01 to 03, a dark frame with three pieces floating above it (the tool bar, the map, the readout bar), each casting a shadow on the frame, and the whole stage leaning with the mouse (tilt() in landing-previews.js; the 3D plumbing is in landing-campaign.css).  No inline styles
    (the Content-Security-Policy forbids them): the tokens' first positions are the rules below, and the script moves them through the CSS object model. */
 
-.lp-map-frame { background: var(--oak-charcoal-700); }
-.lp-mapui { display: grid; }
+.lp-map-frame {
+  --mp-base: #232d33;                                         /* the frame: a deep slate, a shade apart from the charcoal, green and umber of the other three */
+  --mp-base-2: #161d21;
+  --mp-pad: clamp(12px, 2.4cqi, 20px);
+  --mp-gap: clamp(8px, 1.6cqi, 12px);
+  --mp-radius: clamp(18px, 2.6cqi, 26px);
+  --mp-r: clamp(12px, 1.6cqi, 16px);
+  --mp-bar: linear-gradient(180deg, #33434c, #263339);        /* the surface of the tool bar and the readout bar */
+}
+/* the figure is only a stage: the frame is .lp-mp-board, so the pieces above it are free to leave its plane */
+.shot.lp-map-frame, .feature--light .shot.lp-map-frame { overflow: visible; border: 0; border-radius: 0; background: none; box-shadow: none; }
+.lp-mp-board {
+  position: absolute; inset: 0; overflow: hidden; border-radius: var(--mp-radius);
+  background: radial-gradient(120% 90% at 28% 0%, #35444c 0%, var(--mp-base) 50%, var(--mp-base-2) 100%);
+  border: 1px solid rgba(210, 181, 116, 0.36);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 2px 4px rgba(0, 0, 0, 0.3), 0 18px 32px -14px rgba(0, 0, 0, 0.55), 0 50px 90px -34px rgba(0, 0, 0, 0.8);
+}
+.lp-mp-board::before { content: ''; position: absolute; inset: 6px; border: 1px solid rgba(210, 181, 116, 0.2); border-radius: calc(var(--mp-radius) - 6px); pointer-events: none; }
+.lp-mapui { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-areas: "bar" "map" "foot"; gap: var(--mp-gap); padding: var(--mp-pad); }
+.lp-mapbar, .lp-stagewrap, .lp-mapfoot { position: relative; min-inline-size: 0; }
+.lp-cast-mbar { grid-area: bar; } .lp-cast-map { grid-area: map; } .lp-cast-mfoot { grid-area: foot; }
+.lp-cast-mbar, .lp-cast-map, .lp-cast-mfoot { border-radius: var(--mp-r); box-shadow: 0 30px 34px -14px rgba(0, 0, 0, 0.72), 0 12px 16px -8px rgba(0, 0, 0, 0.5); }
 .lp-mapui .icon { flex: none; inline-size: 1.15em; block-size: 1.15em; }
 .lp-tool .icon { inline-size: 20px; block-size: 20px; }
 
 /* ---- the tool bar: a few icon buttons, centred; what each one is shows on hover and focus, and the line under the map says what is active ---- */
-.lp-mapbar { position: relative; z-index: 6; display: flex; align-items: center; justify-content: center; gap: 10px; padding: 11px 12px; background: rgba(255, 255, 255, 0.04); border-block-end: 1px solid rgba(237, 228, 207, 0.1); }
+.lp-mapbar { position: relative; z-index: 6; display: flex; align-items: center; justify-content: center; gap: 10px; grid-area: bar; padding: 8px 12px; border: 1px solid rgba(237, 228, 207, 0.16); border-radius: var(--mp-r); background: var(--mp-bar); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 1px 2px rgba(0, 0, 0, 0.4); }
 .lp-tools { display: inline-flex; align-items: center; gap: 4px; padding: 3px; border-radius: 14px; background: rgba(0, 0, 0, 0.28); box-shadow: inset 0 0 0 1px rgba(237, 228, 207, 0.08); }
 .lp-sep { align-self: stretch; inline-size: 1px; margin-block: 6px; background: rgba(237, 228, 207, 0.16); }
 .lp-tools .lp-sep { margin-inline: 3px; }
@@ -25,7 +45,7 @@
 }
 
 /* ---- the map ---- */
-.lp-stagewrap { overflow-x: auto; overscroll-behavior-x: contain; }
+.lp-stagewrap { grid-area: map; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; border: 1px solid rgba(210, 181, 116, 0.42); border-radius: var(--mp-r); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 1px 2px rgba(0, 0, 0, 0.4); }
 .lp-stage { position: relative; inline-size: 100%; aspect-ratio: 2 / 1; overflow: hidden; background: #5f7b40; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
 .lp-mapimg { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: cover; }
 .lp-grid { position: absolute; inset: 0; pointer-events: none; opacity: 1;
@@ -129,7 +149,7 @@ html:not(.js) .lp-fog-static { display: block; }
 @media (hover: hover) { .lp-menu-item[aria-checked="false"]:hover { background: rgba(237, 228, 207, 0.1); } }
 
 /* ---- the foot: the readout, and which map this is ---- */
-.lp-mapfoot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 18px; padding: 12px clamp(12px, 2.4cqi, 20px) 13px; border-block-start: 1px solid rgba(237, 228, 207, 0.1); }
+.lp-mapfoot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 18px; grid-area: foot; padding: 10px clamp(12px, 2.4cqi, 18px) 11px; border: 1px solid rgba(237, 228, 207, 0.16); border-radius: var(--mp-r); background: var(--mp-bar); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 1px 2px rgba(0, 0, 0, 0.4); }
 .lp-readout { display: flex; align-items: center; gap: 9px; min-inline-size: 0; font: 500 1.08rem/1.25 var(--font-display); font-variant-numeric: tabular-nums; color: var(--oak-parchment-50); }
 .lp-readout .icon { color: var(--oak-brass-300); }
 .lp-mapmeta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: rgba(237, 228, 207, 0.66); }
@@ -155,6 +175,11 @@ html:not(.js) .lp-fog-static { display: block; }
   .lp-bubble { animation: lp-bubble 160ms var(--lp-ease); }
   @keyframes lp-bubble { from { opacity: 0; transform: translate(-50%, calc(-100% - 4px)); } to { opacity: 1; } }
 }
+
+/* ---------- Live: the pointer is over the frame (or it is still settling).  The script sets the transforms; this only prepares the layers for them. ---------- */
+.lp-map-frame.is-live .lp-tilt, .lp-map-frame.is-live .lp-mapui { transform-style: preserve-3d; }
+.lp-map-frame.is-live .lp-tilt, .lp-map-frame.is-live [data-depth] { will-change: transform; }
+.lp-map-frame.is-live .lp-sheen { opacity: 1; }
 
 /* ---------- Narrow frames (the frame is measured, not the window) ---------- */
 @container (max-width: 560px) {

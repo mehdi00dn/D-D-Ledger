@@ -476,10 +476,16 @@
       <p class="lede">Bring locations and encounters to the table with interactive maps. Place tokens, mark important areas, measure distances, and reveal the world as your players explore.</p>
     </div>
     {#- IMG-06: the map editor in miniature: the tutorial's map with its grid, tokens you can drag (they snap to the squares), a ruler that reads in squares and feet, and fog of war you can reveal or cover.
-        The DM sees through the fog; switch to the player's view and what is in the fog disappears.  The tools and the icons are the map editor's own. -#}
+        The DM sees through the fog; switch to the player's view and what is in the fog disappears.  The tools and the icons are the map editor's own.
+        DL-195: the same stage as sections 01 to 03.  A dark frame, and three pieces float above it (the tool bar highest, so its tips and the shape choices open over the map; the map; the readout bar), each casting a shadow
+        that stays on the frame, and the script leans the whole stage with the mouse.  The lean eases off over the map and levels out while a button is down, so dragging, measuring and the fog brush stay exact. -#}
     <figure class="shot shot--wide lp lp-map-frame" data-slot="IMG-06" data-lp="map" data-tool="move" data-view="dm" role="group" aria-label="Map preview. Drag a token, measure a distance, reveal or cover the fog, and switch between the DM's and a player's view.">
+      <div class="lp-persp" data-persp>
+      <div class="lp-tilt" data-tilt>
+        <div class="lp-mp-board" aria-hidden="true"><span class="lp-sheen" data-sheen></span></div>
       <div class="lp-mapui">
-        <header class="lp-mapbar lp-rise lp-rise-1">
+        <div class="lp-cast lp-cast-mbar lp-in lp-in-1" aria-hidden="true" data-depth="0.5"></div>
+        <header class="lp-mapbar lp-in lp-in-1" data-depth="12">
           <div class="lp-tools" role="radiogroup" aria-label="Tool">
             <button type="button" class="lp-tool" role="radio" aria-checked="true" tabindex="0" data-tool="move" data-tip="Move" aria-label="Move tokens">{{ icon('cursor') }}</button>
             <button type="button" class="lp-tool" role="radio" aria-checked="false" tabindex="-1" data-tool="measure" data-tip="Measure" aria-label="Measure a distance">{{ icon('ruler') }}</button>
@@ -505,7 +511,8 @@
           </div>
           <button type="button" class="lp-tool lp-viewbtn" aria-pressed="false" data-view-toggle data-tip="Player view" aria-label="Player view: see what the players see">{{ icon('user') }}</button>
         </header>
-        <div class="lp-stagewrap lp-rise lp-rise-2">
+        <div class="lp-cast lp-cast-map lp-in lp-in-2" aria-hidden="true" data-depth="0.5"></div>
+        <div class="lp-stagewrap lp-in lp-in-2" data-depth="8" data-calm="0.3">
           <div class="lp-stage" data-stage>
             <img class="lp-mapimg" src="{{ url_for('static', filename='assets/landing/goblin-camp-map.webp') }}" alt="" width="1300" height="650" loading="lazy" decoding="async">
             <div class="lp-grid" aria-hidden="true"></div>
@@ -536,10 +543,13 @@
             <p class="lp-hint" data-hint>Drag a token, or click one for its options.</p>
           </div>
         </div>
-        <footer class="lp-mapfoot lp-rise lp-rise-3">
+        <div class="lp-cast lp-cast-mfoot lp-in lp-in-3" aria-hidden="true" data-depth="0.5"></div>
+        <footer class="lp-mapfoot lp-in lp-in-3" data-depth="8">
           <p class="lp-readout" aria-live="polite" data-readout>{{ icon('ruler') }}<span data-readout-text>Pick Measure, then drag across the map.</span></p>
           <p class="lp-mapmeta"><b>Goblin Attack</b><span>5 ft per square</span><span class="lp-credit">Map art: Rune Foundry, with assets by 2-Minute Tabletop</span></p>
         </footer>
+      </div>
+      </div>
       </div>
     </figure>
     <ul class="points points--cols">

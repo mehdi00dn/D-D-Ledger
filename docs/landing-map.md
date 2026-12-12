@@ -1,12 +1,16 @@
-# Landing page: the map preview (DL-189)
+# Landing page: the map preview (DL-189, floating and leaning in DL-195)
 
 Section 04 of the home page (`templates/landing.html`, IMG-06) is the map editor in miniature. It is demo data only: nothing is saved, sent or read from the server.
-It sits beside `docs/landing-previews.md` (sections 01 and 02) and `docs/landing-battle.md` (section 03) and follows the same rules: no inline styles, motion is transform, opacity and colour only and is off under reduced motion, a frame is measured, not the window.
-Its stylesheet is `static/css/landing-map.css` (loaded after `landing-battle.css`); its behaviour is `pieces.map` in `static/js/landing-previews.js`.
+It sits beside `docs/landing-previews.md` (sections 01 and 02) and `docs/landing-battle.md` (section 03) and follows the same rules (and, since DL-195, the same build): no inline styles, motion is transform, opacity and colour only and is off under reduced motion, a frame is measured, not the window.
+Its stylesheet is `static/css/landing-map.css` (loaded after `landing-battle.css`); its behaviour is `pieces.map` and `tilt()` in `static/js/landing-previews.js` (the 3D plumbing it shares with sections 01 to 03 is in `landing-campaign.css`).
 
 ## What it is
 
-One dark card on the light section: a centred row of six icon buttons, the map, and one line under it that says what you are doing.
+A dark slate frame (brass edge, an inner line) on the light section, with **three pieces floating above it**, in the family of sections 01 to 03: the **tool bar** (a centred row of six icon buttons), the **map**, and the **readout bar** (one line that says what you are doing, and which map this is). Each casts a shadow that stays on the frame (`data-depth` 0.5), and `tilt()` leans the whole stage with the mouse as described under section 01 in `docs/landing-previews.md` (same spring and limits; flat at rest, on touch and under reduced motion).
+
+- **Heights.** The tool bar floats highest (12), the map and the readout bar at 8. The bar has to be highest because what opens from it (the tool tips, the shape and colour choices) is painted over the map, and in a 3D scene the higher layer wins.
+- **The lean eases off over the map.** The map works by pointer position (a token's square, the ruler, the fog brush, the shapes), and a tilted plane would skew that arithmetic, so over the map (`data-calm="0.3"`) the lean is 30% of its strength, and **while a button is down it is 0**: the frame levels out as you press and drag, then leans again when you let go. Dragging, measuring and brushing are exact (a token dragged from a square lands on the square under the pointer; a ruler dragged across five squares reads 5 squares, 25 ft). Over the tool bar, the readout and the frame's edge the lean is full.
+- The layers come in with `.lp-in` (the individual `translate` property), not the `.lp-rise` transform keyframes, which would fight the script once the frame is live.
 
 - **The map** is the tutorial campaign's own, "Goblin Attack" (a goblin camp), cut to the 22 by 11 squares of its 68px grid that the card shows (`static/assets/landing/goblin-camp-map.webp`, 1300 by 650). The grid is drawn over it, 5 ft a square. The credit for the map (Rune Foundry, with assets by 2-Minute Tabletop) is on the card, because the corner of the full image that carries it is cut off; the licence is listed as open in `THIRD_PARTY.md`.
 - **The tool bar** is minimal on purpose: icons only, centred, and what each one is shows on hover and focus (the bar sits above the map, so the tip is never painted over by it). Move, Measure, Shape, Reveal fog and Cover fog are one group (a radio group; arrows move between them) and Player view is a toggle beside it. The icons are the editor's own (`cursor`, `ruler`, `shapes-group`, `cloud-minus`, `cloud-plus`, `user` from `templates/_icons.html`).

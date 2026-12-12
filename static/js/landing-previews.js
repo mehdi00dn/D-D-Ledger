@@ -27,7 +27,7 @@
     if (meter) meter.style.setProperty('--p', total ? (done / total).toFixed(3) : '0');
   }
 
-  // -- 01, 02 and 03, DL-191, DL-192 and DL-194: the lean (the campaign card, the character frame and the battle tracker).  With a mouse (and no reduced motion) the frame tips a few degrees toward the pointer, and the three floating layers (the party,
+  // -- 01 to 04, DL-191, DL-192, DL-194 and DL-195: the lean (the campaign card, the character frame, the battle tracker and the map).  With a mouse (and no reduced motion) the frame tips a few degrees toward the pointer, and the three floating layers (the party,
   //    the hero's card, the quests) slide against it by their height above it, which is what makes them look lifted.  The shadows they cast stay on the frame.
   //    The motion is one critically damped spring on the pointer's position (x and y, -1 to 1), so it eases in, never overshoots, and can be re-aimed at any moment without a jolt.
   //    Only transforms are written, and only to the stage and the layers.  The frame is "live" (3D transforms set, layers promoted) from the pointer's arrival until the spring has settled
@@ -100,7 +100,8 @@
       if (e.pointerType === 'touch' || !allowed()) return;
       var r = root.getBoundingClientRect();     // the figure itself never moves, so this is steady while the stage leans
       var over = e.target && e.target.closest && e.target.closest('button, a, label');
-      var calm = over ? 0.35 : 1;               // over a control the lean eases off, so the thing being aimed at barely moves under the pointer
+      var zone = e.target && e.target.closest ? e.target.closest('[data-calm]') : null;      // a piece that works by pointer position (the map)
+      var calm = zone ? (e.buttons ? 0 : parseFloat(zone.getAttribute('data-calm')) || 0.3) : over ? 0.35 : 1;   // over it the lean eases right off, and it levels out while a button is down, so what you drag, measure or brush is exact;  over a control it eases off, so the thing being aimed at barely moves under the pointer
       t.x = clamp((e.clientX - r.left) / r.width * 2 - 1) * calm;
       t.y = clamp((e.clientY - r.top) / r.height * 2 - 1) * calm;
       if (!live) engage();
@@ -1013,6 +1014,8 @@
 
     paintFog();
     refresh();
+
+    tilt(root);
   };
 
   $$('[data-lp]').forEach(function (root) {

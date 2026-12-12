@@ -1,4 +1,4 @@
-# Landing page previews (DL-186 to DL-194)
+# Landing page previews (DL-186 to DL-195)
 
 The empty image frames on the home page (`templates/landing.html`) are filled with small working scenes from the product instead of screenshots,
 one section per task. They are composed for the page, not copied from the app: the painted world behind, paper cards from the app's own material

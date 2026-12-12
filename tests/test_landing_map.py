@@ -63,6 +63,22 @@ def test_the_map_preview_is_a_working_editor_in_miniature(visitor):
     assert 'aria-live="polite" data-readout' in frame
 
 
+def test_the_map_preview_floats_and_leans(visitor):
+    """DL-195: a stage, a frame, and three layers above it (the tool bar highest, so its tips and the shape choices open over the map; the map; the readout bar), each with a shadow cast on the frame.
+    The script leans the stage like sections 01 to 03, but eases off over the map (data-calm) so dragging, measuring and the fog brush stay exact."""
+    html = visitor.get('/').get_data(as_text=True)
+    frame = _frame(html)
+    assert 'data-persp' in frame and 'data-tilt' in frame and 'data-sheen' in frame and 'class="lp-mp-board"' in frame
+    depths = re.findall(r'<(?:header|footer|div)[^>]*\bdata-depth="([0-9.]+)"', frame)
+    assert sorted(depths, key=float) == ['0.5'] * 3 + ['8', '8', '12']
+    assert re.search(r'<header class="lp-mapbar[^"]*" data-depth="12">', frame)                                          # the bar is the highest, so what opens from it is drawn over the map
+    assert frame.count('lp-cast ') == 3 and all(f'lp-cast-{n} ' in frame for n in ('mbar', 'map', 'mfoot'))
+    assert re.search(r'<div class="lp-stagewrap[^"]*" data-depth="8" data-calm="0\.3">', frame)                          # the lean eases off over the map
+    assert 'lp-rise' not in frame                                                                                        # the layers come in with .lp-in (a transform keyframe would fight the script)
+    js = visitor.get('/static/js/landing-previews.js').data
+    assert b'data-calm' in js and b'e.buttons' in js                                                                     # and it levels out while a button is down
+
+
 def test_the_map_preview_uses_the_map_editors_own_icons_and_fog_colour(visitor):
     html = visitor.get('/').get_data(as_text=True)
     frame = _frame(html)
