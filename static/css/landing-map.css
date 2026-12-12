@@ -1,6 +1,6 @@
 /* DL-189: the landing page's map preview (section 04, IMG-06).  The map editor in miniature: the tutorial's own map and grid, tokens you can drag (they snap to the squares), a ruler that reads in
    squares and feet, and fog of war you can reveal or cover; the DM sees through the fog, a player does not.  The tools and their icons are the editor's own (templates/_icons.html), the fog is
-   the editor's colour.  Demo data only (nothing is saved or sent).  Loaded after landing-battle.css, whose .lp frame and easing it uses.  DL-195: built like sections 01 to 03, a dark frame with three pieces floating above it (the tool bar, the map, the readout bar), each casting a shadow on the frame, and the whole stage leaning with the mouse (tilt() in landing-previews.js; the 3D plumbing is in landing-campaign.css).  No inline styles
+   the editor's colour.  Demo data only (nothing is saved or sent).  Loaded after landing-battle.css, whose .lp frame and easing it uses.  DL-195: a dark frame like sections 01 to 03, and the whole frame leans with the mouse (tilt() in landing-previews.js, the 3D plumbing is in landing-campaign.css), but gently and without floating pieces: the map works by pointer position, so the frame is one flat plane and the lean is a third of the others'.  No inline styles
    (the Content-Security-Policy forbids them): the tokens' first positions are the rules below, and the script moves them through the CSS object model. */
 
 .lp-map-frame {
@@ -12,7 +12,7 @@
   --mp-r: clamp(12px, 1.6cqi, 16px);
   --mp-bar: linear-gradient(180deg, #33434c, #263339);        /* the surface of the tool bar and the readout bar */
 }
-/* the figure is only a stage: the frame is .lp-mp-board, so the pieces above it are free to leave its plane */
+/* the figure is only a stage: the frame (.lp-mp-board) and the bars and the map on it lean together, as one flat plane */
 .shot.lp-map-frame, .feature--light .shot.lp-map-frame { overflow: visible; border: 0; border-radius: 0; background: none; box-shadow: none; }
 .lp-mp-board {
   position: absolute; inset: 0; overflow: hidden; border-radius: var(--mp-radius);
@@ -23,8 +23,6 @@
 .lp-mp-board::before { content: ''; position: absolute; inset: 6px; border: 1px solid rgba(210, 181, 116, 0.2); border-radius: calc(var(--mp-radius) - 6px); pointer-events: none; }
 .lp-mapui { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-areas: "bar" "map" "foot"; gap: var(--mp-gap); padding: var(--mp-pad); }
 .lp-mapbar, .lp-stagewrap, .lp-mapfoot { position: relative; min-inline-size: 0; }
-.lp-cast-mbar { grid-area: bar; } .lp-cast-map { grid-area: map; } .lp-cast-mfoot { grid-area: foot; }
-.lp-cast-mbar, .lp-cast-map, .lp-cast-mfoot { border-radius: var(--mp-r); box-shadow: 0 30px 34px -14px rgba(0, 0, 0, 0.72), 0 12px 16px -8px rgba(0, 0, 0, 0.5); }
 .lp-mapui .icon { flex: none; inline-size: 1.15em; block-size: 1.15em; }
 .lp-tool .icon { inline-size: 20px; block-size: 20px; }
 
@@ -177,8 +175,7 @@ html:not(.js) .lp-fog-static { display: block; }
 }
 
 /* ---------- Live: the pointer is over the frame (or it is still settling).  The script sets the transforms; this only prepares the layers for them. ---------- */
-.lp-map-frame.is-live .lp-tilt, .lp-map-frame.is-live .lp-mapui { transform-style: preserve-3d; }
-.lp-map-frame.is-live .lp-tilt, .lp-map-frame.is-live [data-depth] { will-change: transform; }
+.lp-map-frame.is-live .lp-tilt { will-change: transform; }          /* the frame is one flat plane (no preserve-3d), so the bar's tips and choices open over the map by plain z-index */
 .lp-map-frame.is-live .lp-sheen { opacity: 1; }
 
 /* ---------- Narrow frames (the frame is measured, not the window) ---------- */
