@@ -114,6 +114,78 @@
 
   var pieces = {};
 
+  // -- 00, DL-196: the hero.  Three small jobs, and the page reads the same without any of them: nothing loops while the hero is out of view (it adds .is-away, and the stylesheet pauses every animation),
+  //    its layers ease against the pointer (the further a layer is meant to be from you, the less it moves), and the die can be rolled. --
+  pieces.hero = function (root) {
+    if ('IntersectionObserver' in window) {
+      new IntersectionObserver(function (entries) {
+        entries.forEach(function (e) { root.classList.toggle('is-away', !e.isIntersecting); });
+      }).observe(root);
+    }
+
+    // The die: a d20 for initiative, plus 3.  It tumbles through a few numbers and lands (at once under reduced motion); a natural 20 gets a flash.
+    var rollBtn = $$('[data-hero-dice]', root)[0], dice = $$('[data-hero-dice-card]', root)[0], face = $$('[data-hero-face]', root)[0], total = $$('[data-hero-total]', root)[0], note = $$('[data-hero-note]', root)[0];
+    var busy = false;
+    if (rollBtn && dice && face && total) rollBtn.addEventListener('click', function () {
+      if (busy) return;
+      busy = true;
+      var roll = 1 + Math.floor(Math.random() * 20);
+      function land() {
+        face.textContent = roll;
+        total.textContent = roll + 3;
+        if (note) note.textContent = roll === 20 ? 'Natural 20!' : roll === 1 ? 'Natural 1.' : '';
+        dice.classList.remove('is-rolling');
+        dice.classList.add('is-landed');
+        dice.classList.toggle('is-nat20', roll === 20);
+        dice.classList.toggle('is-nat1', roll === 1);
+        dice.removeAttribute('aria-busy');       // the caption is a live region, so the total is read once, when it lands, not on every number it tumbles through
+        busy = false;
+      }
+      dice.classList.remove('is-landed', 'is-nat20', 'is-nat1');
+      if (reduceMotion) { land(); return; }
+      dice.setAttribute('aria-busy', 'true');
+      dice.classList.add('is-rolling');
+      var n = 0, timer = setInterval(function () {
+        face.textContent = 1 + Math.floor(Math.random() * 20);
+        if (++n >= 8) { clearInterval(timer); land(); }
+      }, 55);
+    });
+
+    // The pointer: one critically damped spring (the same kind as the lean in the previews), so the layers ease in, never overshoot, and can be re-aimed at any moment.
+    // Only transforms are written, only while the pointer is near, and they are cleared again once everything has settled.  Touch, no-hover devices and reduced motion do nothing.
+    if (reduceMotion || !window.matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+    var layers = $$('[data-par]', root).map(function (el) { return { el: el, k: parseFloat(el.getAttribute('data-par')) || 0 }; });
+    var s = { x: 0, y: 0 }, v = { x: 0, y: 0 }, t = { x: 0, y: 0 };
+    var omega = 2 * Math.PI / 0.7, raf = 0, last = 0, live = false;
+    function clamp(n) { return n < -1 ? -1 : n > 1 ? 1 : n; }
+    function apply() {
+      layers.forEach(function (l) { l.el.style.transform = 'translate3d(' + (-s.x * l.k * 1.5).toFixed(2) + 'px,' + (-s.y * l.k).toFixed(2) + 'px,0)'; });
+    }
+    function frame(now) {
+      raf = 0;
+      var dt = Math.min((now - last) / 1000, 0.05), n = Math.max(1, Math.ceil(dt * 120)), dd = dt / n;
+      last = now;
+      for (var i = 0; i < n; i++) {
+        v.x += (-omega * omega * (s.x - t.x) - 2 * omega * v.x) * dd; s.x += v.x * dd;
+        v.y += (-omega * omega * (s.y - t.y) - 2 * omega * v.y) * dd; s.y += v.y * dd;
+      }
+      var still = Math.abs(s.x - t.x) < 0.0004 && Math.abs(s.y - t.y) < 0.0004 && Math.abs(v.x) < 0.0004 && Math.abs(v.y) < 0.0004;
+      if (!still) { apply(); raf = requestAnimationFrame(frame); return; }
+      s.x = t.x; s.y = t.y; v.x = 0; v.y = 0;
+      if (t.x === 0 && t.y === 0) { layers.forEach(function (l) { l.el.style.transform = ''; }); live = false; } else apply();
+    }
+    function kick() { if (!raf) { last = performance.now(); raf = requestAnimationFrame(frame); } }
+    root.addEventListener('pointermove', function (e) {
+      if (e.pointerType === 'touch' || root.classList.contains('is-away')) return;
+      var r = root.getBoundingClientRect();
+      t.x = clamp((e.clientX - r.left) / r.width * 2 - 1);
+      t.y = clamp((e.clientY - r.top) / r.height * 2 - 1);
+      live = true;
+      kick();
+    });
+    root.addEventListener('pointerleave', function () { t.x = 0; t.y = 0; if (live) kick(); });
+  };
+
   // -- 01: the campaign dashboard.  The portraits are a radio group: pick a hero and the card shows them.  The quests tick off and the count and the rule follow. --
   pieces.campaign = function (root) {
     var radios = $$('[role="radio"]', root);

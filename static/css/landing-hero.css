@@ -1,0 +1,215 @@
+/* DL-196: the landing page hero, redone from a concept image.  A dark painting under three slowly turning rings and a few drifting gold motes, the headline in the middle, and four glass cards
+   around it: the active party, the campaign map, a die you can roll and the next session.  The people and the places are the demo's own (the tutorial campaign), so the hero shows what the sections
+   below show.  Loaded after landing.css.  Every class starts with hero- (or rg- for the ring drawings).  No inline styles (the Content-Security-Policy forbids them).
+   MOTION.  Everything that moves is a transform or an opacity (the contour lines of the map draw themselves once, which is the one exception, and tiny).  Each loop is on its own layer, none runs while
+   the hero is out of view (the script adds .is-away), and none runs at all under reduced motion: the hero is then the same picture, still.  The entrance uses the individual translate and scale
+   properties, so it never fights the transform the script sets for the pointer. */
+
+.hero {
+  --rk: clamp(560px, 98vw, 1320px);                           /* the size the rings are drawn from */
+  position: relative; isolation: isolate; overflow: hidden;
+  padding-block: clamp(56px, 8vw, 112px) clamp(64px, 9vw, 124px);
+  background: var(--forest);
+}
+.hero-sky, .hero-rings, .hero-veil, .hero-motes { position: absolute; inset: 0; pointer-events: none; }
+.hero-sky { z-index: 0; }
+.hero-rings { z-index: 1; }
+.hero-veil { z-index: 2; background:
+  radial-gradient(ellipse 50% 58% at 50% 48%, rgba(9, 11, 9, 0.88) 0%, rgba(9, 11, 9, 0.62) 52%, rgba(9, 11, 9, 0) 100%),       /* keeps the rings off the words */
+  linear-gradient(to bottom, rgba(9, 11, 9, 0.5) 0%, rgba(9, 11, 9, 0) 22%, rgba(9, 11, 9, 0) 68%, var(--forest) 100%); }       /* and melts the bottom edge into the page */
+.hero-motes { z-index: 3; overflow: hidden; }
+.hero-inner { position: relative; z-index: 4; display: grid; justify-items: center; }
+
+/* ---------- the painting: dark, drifting a little, with a warm glow that breathes behind the headline ---------- */
+.hero-paint { position: absolute; inset: -6%; background: var(--bg-cliffs) 58% 45% / cover no-repeat; filter: saturate(0.7) brightness(0.5) contrast(1.05); }
+.hero-glow { position: absolute; inset: 14% 22% 10%; background: radial-gradient(closest-side, rgba(185, 154, 87, 0.2), rgba(185, 154, 87, 0.06) 60%, rgba(185, 154, 87, 0)); opacity: 0.8; }
+
+/* ---------- the rings: three layers, each a drawing that turns on its own ---------- */
+.hero-ring { position: absolute; inset-inline-start: calc(50% - var(--d) / 2); inset-block-start: calc(50% - var(--d) / 2); inline-size: var(--d); aspect-ratio: 1; }
+.hero-ring svg { display: block; inline-size: 100%; block-size: 100%; overflow: visible; }
+.hero-ring--a { --d: calc(var(--rk) * 0.56); }
+.hero-ring--b { --d: calc(var(--rk) * 0.74); }
+.hero-ring--c { --d: calc(var(--rk) * 0.98); }
+.rg-line { fill: none; stroke: rgba(210, 181, 116, 0.24); stroke-width: 0.14; }
+.rg-line--dim { stroke: rgba(210, 181, 116, 0.12); }
+.rg-dots { fill: none; stroke: rgba(210, 181, 116, 0.42); stroke-width: 0.42; stroke-linecap: round; stroke-dasharray: 0.01 2.03; }
+.rg-ticks { fill: none; stroke: rgba(210, 181, 116, 0.34); stroke-width: 2.2; stroke-dasharray: 0.13 1.55; }                     /* a thick stroke cut into thin dashes is a ring of radial ticks */
+.rg-cardinal { fill: none; stroke: rgba(210, 181, 116, 0.6); stroke-width: 0.25; stroke-linecap: round; }
+.rg-gem { fill: var(--brass-hi); stroke: rgba(241, 210, 122, 0.35); stroke-width: 1.5; paint-order: stroke; }                       /* a small gold bead that rides the ring, with a halo drawn as a wide soft stroke */
+.rg-gem--dim { opacity: 0.5; }
+.rg-arc { fill: none; stroke: var(--brass-hi); stroke-opacity: 0.55; stroke-width: 0.3; stroke-linecap: round; stroke-dasharray: 22 290; }
+.rg-degrees { fill: none; stroke: rgba(210, 181, 116, 0.28); stroke-width: 1.4; stroke-dasharray: 0.1 4; }
+
+/* ---------- the motes: a few specks of gold light drifting up ---------- */
+.hero-motes i { position: absolute; inline-size: 3px; block-size: 3px; border-radius: 50%; background: var(--brass-hi); box-shadow: 0 0 8px 1px rgba(210, 181, 116, 0.65); opacity: 0; }
+.hero-motes i:nth-child(1) { inset-inline-start: 8%; inset-block-end: 6%; --dx: 26px; --t: 15s; --w: -1s; }
+.hero-motes i:nth-child(2) { inset-inline-start: 17%; inset-block-end: 30%; --dx: -20px; --t: 19s; --w: -6s; inline-size: 2px; block-size: 2px; }
+.hero-motes i:nth-child(3) { inset-inline-start: 26%; inset-block-end: 12%; --dx: 18px; --t: 17s; --w: -11s; }
+.hero-motes i:nth-child(4) { inset-inline-start: 34%; inset-block-end: 40%; --dx: -28px; --t: 21s; --w: -3s; inline-size: 2px; block-size: 2px; }
+.hero-motes i:nth-child(5) { inset-inline-start: 43%; inset-block-end: 4%; --dx: 22px; --t: 16s; --w: -9s; }
+.hero-motes i:nth-child(6) { inset-inline-start: 51%; inset-block-end: 24%; --dx: -16px; --t: 20s; --w: -14s; inline-size: 2px; block-size: 2px; }
+.hero-motes i:nth-child(7) { inset-inline-start: 58%; inset-block-end: 8%; --dx: 30px; --t: 18s; --w: -5s; }
+.hero-motes i:nth-child(8) { inset-inline-start: 66%; inset-block-end: 34%; --dx: -24px; --t: 22s; --w: -12s; }
+.hero-motes i:nth-child(9) { inset-inline-start: 73%; inset-block-end: 14%; --dx: 16px; --t: 14s; --w: -2s; inline-size: 2px; block-size: 2px; }
+.hero-motes i:nth-child(10) { inset-inline-start: 81%; inset-block-end: 44%; --dx: -30px; --t: 23s; --w: -8s; }
+.hero-motes i:nth-child(11) { inset-inline-start: 88%; inset-block-end: 10%; --dx: 20px; --t: 17s; --w: -15s; }
+.hero-motes i:nth-child(12) { inset-inline-start: 93%; inset-block-end: 28%; --dx: -18px; --t: 20s; --w: -4s; inline-size: 2px; block-size: 2px; }
+.hero-motes i:nth-child(13) { inset-inline-start: 4%; inset-block-end: 52%; --dx: 24px; --t: 24s; --w: -10s; }
+.hero-motes i:nth-child(14) { inset-inline-start: 97%; inset-block-end: 58%; --dx: -22px; --t: 19s; --w: -7s; }
+
+/* ---------- the words ---------- */
+.hero-copy { display: flex; flex-direction: column; align-items: center; max-inline-size: 600px; text-align: center; }
+.hero-eyebrow { display: flex; align-items: center; gap: 14px; margin-block-end: 22px; color: var(--brass); }
+.hero-eyebrow::before, .hero-eyebrow::after { content: ''; flex: none; inline-size: clamp(22px, 5vw, 54px); block-size: 1px; background: linear-gradient(90deg, rgba(185, 154, 87, 0), var(--brass)); }
+.hero-eyebrow::after { transform: scaleX(-1); }
+.hero h1 { margin-block-end: 24px; font-size: clamp(2.2rem, 6.3vw, 5rem); line-height: 1.02; letter-spacing: 0.025em; text-transform: uppercase; color: var(--on-dark); }
+/* the brass-to-parchment gradient is on each line (the element that is animated), not on the heading: a gradient clipped to text does not follow a child that is being composited */
+.hero-line { display: block; background: linear-gradient(180deg, #f8f1de 28%, #d3bb82 100%); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; color: transparent; }
+.hero .lede { margin-block-end: 32px; color: var(--on-dark-2); }
+.hero .reassure { margin-block-start: 20px; }
+.hero-more .icon { inline-size: 16px; block-size: 16px; margin-inline-start: 6px; transform: rotate(180deg); }              /* the app's left arrow, turned to point on */
+@media (hover: hover) { .hero-more:hover .icon { transform: rotate(180deg) translateX(-3px); } }
+@media (forced-colors: active) { .hero-line { background: none; -webkit-text-fill-color: currentColor; color: CanvasText; } }
+
+/* ---------- the cards ---------- */
+.hero-cards { list-style: none; margin: 0; padding: 0; }
+.hero-slot { position: relative; min-inline-size: 0; }
+.hero-card { position: relative; display: block; padding: 12px 14px 14px; border: 1px solid rgba(237, 228, 207, 0.15); border-radius: 16px; color: var(--on-dark);
+  background: linear-gradient(180deg, rgba(46, 43, 33, 0.86), rgba(26, 25, 20, 0.9)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 26px 40px -22px rgba(0, 0, 0, 0.85), 0 2px 6px rgba(0, 0, 0, 0.3); }
+.hero-label { margin: 0; font: 500 10.5px/1 var(--font-mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--brass); }
+
+.hero-members { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-block-start: 11px; }
+.hero-member { display: grid; justify-items: center; gap: 2px; min-inline-size: 0; text-align: center; }
+.hero-face { position: relative; display: block; inline-size: 46px; aspect-ratio: 1; margin-block-end: 5px; border-radius: 10px; background: rgba(255, 252, 244, 0.7); box-shadow: 0 0 0 1.5px rgba(210, 181, 116, 0.55), 0 6px 10px -4px rgba(0, 0, 0, 0.7); }
+.hero-face img { inline-size: 100%; block-size: 100%; border-radius: 10px; object-fit: cover; }
+.hero-face b { position: absolute; inset-inline-end: -5px; inset-block-end: -5px; padding: 1px 5px; border-radius: 6px; background: var(--brass-hi); font: 600 9px/1.3 var(--font-body); color: #231d10; }
+.hero-mname { font-size: 12.5px; font-weight: 600; line-height: 1.2; color: var(--on-dark); }
+.hero-mclass { font-size: 11px; line-height: 1.2; color: var(--on-dark-2); }
+.hero-pips { display: inline-flex; gap: 3px; margin-block-start: 4px; }
+.hero-pips i { inline-size: 4px; block-size: 4px; border-radius: 50%; background: rgba(237, 228, 207, 0.2); }
+.hero-pips i.is-on { background: var(--brass-hi); }
+
+.hero-contours { position: relative; margin-block: 9px 10px; aspect-ratio: 1.45; overflow: hidden; border-radius: 10px; background: radial-gradient(120% 120% at 50% 45%, #2d2b1f, #16150e); box-shadow: inset 0 0 0 1px rgba(210, 181, 116, 0.18); }
+.hero-contours svg { display: block; inline-size: 100%; block-size: 100%; }
+.hc { fill: rgba(210, 181, 116, 0.04); stroke: rgba(210, 181, 116, 0.55); stroke-width: 0.9; stroke-linejoin: round; stroke-dasharray: 1; }
+.hc--river { fill: none; stroke: rgba(210, 181, 116, 0.26); }
+.hero-pin { position: absolute; inset-inline-start: 49%; inset-block-start: 47%; inline-size: 20px; block-size: 20px; margin-inline-start: -10px; margin-block-start: -20px; }
+.hero-pin svg { display: block; inline-size: 100%; block-size: 100%; fill: var(--brass-hi); stroke: #231d10; stroke-width: 1.2; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.6)); }
+.hero-pin svg circle { fill: #231d10; stroke: none; }
+.hero-pin::after { content: ''; position: absolute; inset-inline: 4px; inset-block-end: -3px; block-size: 6px; border: 1px solid rgba(241, 210, 122, 0.7); border-radius: 50%; opacity: 0; }
+.hero-place { margin: 0; font: 500 1.02rem/1.2 var(--font-display); color: var(--on-dark); }
+
+.hero-dice { display: grid; justify-items: center; gap: 10px; text-align: center; }
+/* the whole card is the control: an empty, named button laid over it, so the card's words are not read out as the button's name */
+.hero-roll { position: absolute; inset: 0; z-index: 2; padding: 0; border: 0; border-radius: inherit; background: none; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.hero-roll:focus-visible { outline: 2px solid var(--brass-hi); outline-offset: 3px; }
+.hero-die { position: relative; display: grid; place-items: center; inline-size: 88px; aspect-ratio: 1; }
+.hero-die svg { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; fill: rgba(210, 181, 116, 0.1); stroke: var(--brass-hi); stroke-width: 0.55; stroke-linejoin: round; filter: drop-shadow(0 0 10px rgba(210, 181, 116, 0.4)); }
+.hero-die b { position: relative; font: 500 1.7rem/1 var(--font-display); font-variant-numeric: tabular-nums; color: var(--brass-hi); text-shadow: 0 0 14px rgba(241, 210, 122, 0.55); }
+.hero-die::before, .hero-die::after { content: ''; position: absolute; border-radius: 50%; pointer-events: none; opacity: 0; }
+.hero-die::before { inset: 8%; border: 1px solid rgba(241, 210, 122, 0.45); }                                       /* a quiet ring that pulses outward now and then, to say the die can be rolled */
+.hero-die::after { inset: -14%; background: radial-gradient(closest-side, rgba(241, 210, 122, 0.55), rgba(241, 210, 122, 0)); }    /* a flash for a natural 20 */
+.hero-cap { margin: 0; font-size: 13px; line-height: 1.3; color: var(--on-dark-2); }
+.hero-cap b { font: 500 1.02rem/1 var(--font-display); font-variant-numeric: tabular-nums; color: var(--on-dark); }
+.hero-cap em { margin-inline-start: 7px; font-size: 11.5px; font-style: normal; font-weight: 600; color: var(--brass-hi); }
+.hero-dice.is-nat1 .hero-die b { color: #e3a597; text-shadow: 0 0 14px rgba(227, 165, 151, 0.5); }
+@media (hover: hover) { .hero-dice:hover { border-color: rgba(210, 181, 116, 0.5); } .hero-roll:hover ~ .hero-die svg { stroke: #fff2c4; } }
+
+.hero-stitle { margin: 11px 0 7px; font: 500 1.16rem/1.2 var(--font-display); color: var(--on-dark); }
+.hero-swhen { display: flex; align-items: center; gap: 7px; margin: 0; font-size: 13px; line-height: 1.3; color: var(--on-dark-2); }
+.hero-swhen .icon { flex: none; inline-size: 15px; block-size: 15px; color: var(--brass); }
+.hero-rsvp { display: flex; align-items: center; gap: 9px; margin: 11px 0 0; font-size: 12.5px; line-height: 1.3; color: var(--on-dark-2); }
+.hero-avatars { display: inline-flex; }
+.hero-avatars img { inline-size: 24px; aspect-ratio: 1; border: 1.5px solid #1d1b14; border-radius: 50%; object-fit: cover; background: rgba(255, 252, 244, 0.7); }
+.hero-avatars img + img { margin-inline-start: -8px; }
+
+/* ---------- the layout: cards around the words on a wide screen, under them as a grid on a narrow one ---------- */
+@media (min-width: 1200px) {                                  /* wide enough for the cards to sit either side of the words without touching them */
+  .hero-inner { align-content: center; min-block-size: clamp(440px, 41vw, 560px); }
+  .hero-cards { position: absolute; inset: 0; pointer-events: none; }
+  .hero-slot { position: absolute; pointer-events: auto; }
+  .hero-slot--party { inset-inline-start: 0; inset-block-start: 8%; inline-size: clamp(214px, 17.5vw, 252px); }
+  .hero-slot--map { inset-inline-end: 0; inset-block-start: 2%; inline-size: clamp(176px, 14.5vw, 200px); }
+  .hero-slot--dice { inset-inline-start: 5%; inset-block-end: 0; inline-size: clamp(154px, 12.5vw, 176px); }
+  .hero-slot--session { inset-inline-end: 0; inset-block-end: 4%; inline-size: clamp(214px, 17.5vw, 248px); }
+}
+@media (max-width: 1199.98px) {
+  .hero-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; inline-size: min(100%, 560px); margin-block-start: clamp(36px, 7vw, 56px); }
+  .hero-slot--party, .hero-slot--session { grid-column: 1 / -1; }
+  .hero-card { block-size: 100%; }
+}
+@media (max-width: 700px) { .hero-motes i:nth-child(n + 9) { display: none; } }
+
+/* ---------- Motion ---------- */
+@media (prefers-reduced-motion: no-preference) {
+  /* the loops */
+  .hero-ring { will-change: transform; }
+  .hero-ring--a { animation: hero-spin 140s linear infinite; }
+  .hero-ring--b { animation: hero-spin 200s linear infinite reverse; }
+  .hero-ring--c { animation: hero-spin 280s linear infinite; }
+  .hero-paint { animation: hero-drift 48s ease-in-out infinite alternate; will-change: transform; }
+  .hero-glow { animation: hero-breathe 9s ease-in-out infinite alternate; }
+  .hero-motes i { animation: hero-mote var(--t) linear var(--w) infinite; }
+  .hero-card { animation: hero-bob 9s ease-in-out infinite alternate; }
+  .hero-slot--party .hero-card { animation-duration: 10s; }
+  .hero-slot--map .hero-card { animation-duration: 8s; animation-delay: -3s; }
+  .hero-slot--dice .hero-card { animation-duration: 9.5s; animation-delay: -5s; }
+  .hero-slot--session .hero-card { animation-duration: 11s; animation-delay: -2s; }
+  .hero-pin::after { animation: hero-pinping 2.8s ease-out 1.6s infinite; }
+  .hero-die::before { animation: hero-ping 5.5s ease-out 2.5s infinite; }
+  @keyframes hero-spin { to { transform: rotate(360deg); } }
+  @keyframes hero-drift { from { transform: scale(1.04) translate3d(-1.5%, 0, 0); } to { transform: scale(1.12) translate3d(1.5%, -1%, 0); } }
+  @keyframes hero-breathe { from { opacity: 0.55; transform: scale(1); } to { opacity: 1; transform: scale(1.07); } }
+  @keyframes hero-mote { 0% { opacity: 0; translate: 0 0; } 15% { opacity: 0.85; } 85% { opacity: 0.35; } 100% { opacity: 0; translate: var(--dx) -220px; } }
+  @keyframes hero-bob { from { translate: 0 -4px; } to { translate: 0 5px; } }
+  @keyframes hero-pinping { 0% { opacity: 0.8; scale: 0.3; } 100% { opacity: 0; scale: 2.6; } }
+  @keyframes hero-ping { 0% { opacity: 0.7; scale: 0.8; } 60%, 100% { opacity: 0; scale: 1.6; } }
+
+  /* the entrance: the rings fade up, then the words rise in turn, then the cards settle in, each a little after the last */
+  .hero-rings { animation: hero-fade 1800ms ease-out both; }
+  .hero-eyebrow { animation: hero-rise 700ms var(--ease-out) 120ms both; }
+  .hero-eyebrow::before, .hero-eyebrow::after { animation: hero-grow 900ms var(--ease-out) 300ms both; }
+  .hero-line { animation: hero-rise 900ms var(--ease-out) 220ms both; }
+  .hero-line + .hero-line { animation-delay: 360ms; }
+  .hero .lede { animation: hero-rise 800ms var(--ease-out) 560ms both; }
+  .hero .cta-row { animation: hero-rise 800ms var(--ease-out) 700ms both; }
+  .hero .reassure { animation: hero-rise 800ms var(--ease-out) 840ms both; }
+  .hero-slot { animation: hero-in 900ms var(--ease-out) both; }
+  .hero-slot--party { animation-delay: 700ms; }
+  .hero-slot--map { animation-delay: 820ms; }
+  .hero-slot--dice { animation-delay: 940ms; }
+  .hero-slot--session { animation-delay: 1060ms; }
+  .hero-pips i.is-on { animation: hero-pip 420ms var(--ease-out) both; }
+  .hero-member:nth-child(1) .hero-pips i { animation-delay: 1000ms; } .hero-member:nth-child(2) .hero-pips i { animation-delay: 1150ms; } .hero-member:nth-child(3) .hero-pips i { animation-delay: 1300ms; }
+  .hc { animation: hero-draw 1500ms var(--ease-out) both; }
+  .hc:nth-child(1) { animation-delay: 1200ms; } .hc:nth-child(2) { animation-delay: 1000ms; } .hc:nth-child(3) { animation-delay: 1140ms; }
+  .hc:nth-child(4) { animation-delay: 1280ms; } .hc:nth-child(5) { animation-delay: 1420ms; } .hc:nth-child(6) { animation-delay: 1560ms; }
+  .hero-pin { animation: hero-drop 700ms var(--ease-out) 1800ms both; }
+  @keyframes hero-fade { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes hero-rise { from { opacity: 0; translate: 0 0.4em; filter: blur(6px); } to { opacity: 1; translate: 0 0; filter: blur(0); } }
+  @keyframes hero-grow { from { scale: 0 1; opacity: 0; } to { scale: 1 1; opacity: 1; } }
+  @keyframes hero-in { from { opacity: 0; translate: 0 26px; scale: 0.96; } to { opacity: 1; translate: 0 0; scale: 1; } }
+  @keyframes hero-pip { from { scale: 0; opacity: 0; } to { scale: 1; opacity: 1; } }
+  @keyframes hero-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+  @keyframes hero-drop { from { opacity: 0; translate: 0 -16px; } to { opacity: 1; translate: 0 0; } }
+
+  /* the die: a press, a tumble, a flash for a natural 20 */
+  .hero-dice { transition: transform 160ms var(--ease-out), border-color 160ms ease; }
+  .hero-dice:active { transform: scale(0.97); }
+  .hero-dice.is-rolling .hero-die svg { animation: hero-tumble 560ms var(--ease-out); }
+  .hero-dice.is-nat20 .hero-die::after { animation: hero-burst 1000ms ease-out both; }
+  .hero-dice.is-landed .hero-die b { animation: hero-land 260ms var(--ease-out); }
+  @keyframes hero-tumble { from { transform: rotate(0); } 50% { transform: rotate(200deg) scale(0.9); } to { transform: rotate(360deg); } }
+  @keyframes hero-burst { 0% { opacity: 0.9; scale: 0.6; } 100% { opacity: 0; scale: 1.5; } }
+  @keyframes hero-land { from { transform: scale(1.25); } to { transform: scale(1); } }
+
+  /* nothing runs while the hero is out of view (the script adds .is-away) */
+  .hero.is-away *, .hero.is-away *::before, .hero.is-away *::after { animation-play-state: paused !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero-motes { display: none; }
+}
+@media (prefers-contrast: more) {
+  .hero-paint, .hero-glow, .hero-motes { display: none; }
+  .hero-card { background: #1a1914; border-color: currentColor; }
+}

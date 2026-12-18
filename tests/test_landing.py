@@ -18,7 +18,7 @@ def test_a_visitor_sees_the_landing_page(visitor):
     assert r.status_code == 200
     html = r.get_data(as_text=True)
     assert '<title>Oaken' in html
-    assert 'Your world. Your party. Your adventure.' in html
+    assert 'Where legends' in html and 'unfold.' in html                                                         # the hero's headline (DL-196)
     for heading in ('Every campaign has a story. Keep yours together.', 'More than a character sheet.',
                     'Less time managing the encounter. More time in the adventure.', 'Give your adventures a place to unfold.',
                     'Everything else your table needs.', 'Start with a campaign. Build from there.', 'Your next adventure starts here.'):
@@ -67,10 +67,42 @@ def test_headings_in_order_and_images_have_alt_or_are_hidden(visitor):
     assert 'aria-label="Oaken, home"' in html and 'Skip to content' in html
 
 
+def test_the_hero_is_a_stage_with_rings_and_four_cards(visitor):
+    """DL-196: the hero is a dark painting under three rings that turn, the headline, and four cards (the party, the map, a die, the next session).  Everything decorative is hidden from assistive tech,
+    the die is the one control, and the layers that move are named for the script (data-par); the loops and the entrance are in the stylesheet, which stops them under reduced motion."""
+    html = visitor.get('/').get_data(as_text=True)
+    hero = html[html.index('<section class="hero"'):html.index('<!-- 03 ')]
+    assert 'data-lp="hero"' in hero and 'aria-labelledby="hero-title"' in hero and 'shot--empty' not in hero and 'IMG-01' not in hero
+    h1 = re.search(r'<h1 id="hero-title">(.*?)</h1>', hero, re.S).group(1)
+    assert re.sub(r'<[^>]+>', '', h1).split() == ['Where', 'legends', 'unfold.']
+    assert 'Tabletop campaign management' in hero and 'A complete, immersive digital workspace' in hero
+    assert hero.count('class="hero-ring ') == 3 and 'class="hero-sky" aria-hidden="true"' in hero and 'class="hero-rings" aria-hidden="true"' in hero
+    motes = hero[hero.index('class="hero-motes"'):hero.index('<div class="pub-wrap hero-inner">')]
+    assert 'aria-hidden="true"' in motes.split('>')[0] and motes.count('<i></i>') == 14                                    # the motes: decoration
+    # the call to action is the page's, unchanged: sign up (or the way back in), and on to the features
+    assert re.search(r'<a class="pub-btn pub-btn--primary pub-btn--lg" href="/register">Get started</a>', hero) and 'href="#features"' in hero
+    # four cards, the demo's own people and places
+    cards = re.findall(r'<li class="hero-slot hero-slot--(\w+)" data-par="(\d+)">', hero)
+    assert [c[0] for c in cards] == ['party', 'map', 'dice', 'session']
+    assert [m for m in re.findall(r'<span class="hero-mname">(\w+)</span>', hero)] == ['Kael', 'Sera', 'Thalric']
+    assert re.findall(r'<span class="hero-mclass">(\w+)</span>', hero) == ['Fighter', 'Ranger', 'Cleric']
+    assert re.findall(r'aria-label="(\d) of 6 hit point pips"', hero) == ['6', '6', '4']
+    assert 'Goblin Attack' in hero and hero.count('class="hc') == 6 and 'class="hero-pin" aria-hidden="true"' in hero
+    assert 'The Whispering Woods' in hero and 'Saturday, 8:00 PM' in hero and 'RSVP&rsquo;d' in hero
+    assert hero.count('<button') == 1 and re.search(r'<button type="button" class="hero-roll" data-hero-dice aria-label="Roll a d20 for initiative"></button>', hero)   # the die is the only control: an empty, named button over its card
+    assert 'aria-live="polite">Initiative: <b data-hero-total>22</b>' in hero
+    assert all('alt=' in i for i in re.findall(r'<img\b[^>]*>', hero)) and ' style="' not in hero
+    assert html.count('css/landing-hero.css') == 1
+    css = visitor.get('/static/css/landing-hero.css').data.decode()
+    assert css.count('@media (prefers-reduced-motion: no-preference)') == 1 and 'animation:' not in css.split('@media (prefers-reduced-motion: no-preference)')[0]   # every animation is behind the reduced-motion check
+    js = visitor.get('/static/js/landing-previews.js').data
+    assert b'pieces.hero' in js and b'is-away' in js
+
+
 def test_empty_frames_name_their_slot(visitor):
     html = visitor.get('/').get_data(as_text=True)
     slots = re.findall(r'data-slot="(IMG-[0-9a-c]+)"', html)
-    assert {'IMG-01', 'IMG-02', 'IMG-03', 'IMG-05', 'IMG-06'} <= set(slots)                  # IMG-04 (the library) was folded into IMG-03's frame in DL-192
+    assert {'IMG-02', 'IMG-03', 'IMG-05', 'IMG-06'} <= set(slots) and 'IMG-01' not in slots   # IMG-04 (the library) was folded into IMG-03's frame in DL-192; IMG-01 and IMG-01b (the hero's empty frames) went in DL-196
     for frame in re.findall(r'<figure[^>]*data-slot[^>]*>', html):
         # an empty frame is hidden from assistive tech; a frame that holds a working preview (DL-186 and on) is a named group instead
         assert 'aria-hidden="true"' in frame or ('role="group"' in frame and 'aria-label="' in frame), frame
@@ -81,7 +113,7 @@ def test_signed_in_people_get_the_same_page_with_the_app_menu(make_user):
     u = make_user(); cid = u.new_campaign('Frostmaiden')
     r = u.get('/')
     html = r.data.decode()
-    assert r.status_code == 200 and 'Your world. Your party. Your adventure.' in html
+    assert r.status_code == 200 and 'Where legends' in html
     nav = html[html.index('<nav class="pub-menu"'):html.index('</nav>')]
     for path in ('/campaigns', '/library', '/reference', '/notifications', '/account'):
         assert f'href="{path}' in nav, path

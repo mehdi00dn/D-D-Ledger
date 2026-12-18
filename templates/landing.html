@@ -123,6 +123,7 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/oaken.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/public.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/landing.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/landing-hero.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/landing-previews.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/landing-campaign.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/landing-character.css') }}">
@@ -138,26 +139,88 @@
 <main id="main">
 
 <!-- 02 · Hero -->
-<section class="hero" aria-labelledby="hero-title">
-  <div class="pub-wrap hero-grid">
+{#- DL-196: the hero, redone from a concept image: a dark painting under slowly turning rings, the headline in the middle, and four glass cards around it (the active party, the campaign map, a die you can roll,
+    the next session).  The cards are the tutorial campaign's own people and the demo's, so what a visitor sees here is what the sections below show.  Everything that moves is a transform or an opacity,
+    comes in with a stagger, and stops under reduced motion; the script only pauses it while the hero is out of view, eases the layers against the pointer, and rolls the die.  Without the script the hero is the
+    same picture, still. -#}
+<section class="hero" aria-labelledby="hero-title" data-lp="hero">
+  <div class="hero-sky" aria-hidden="true" data-par="6"><span class="hero-paint"></span><span class="hero-glow"></span></div>
+  <div class="hero-rings" aria-hidden="true" data-par="10">
+    <div class="hero-ring hero-ring--a"><svg viewBox="0 0 100 100" focusable="false"><circle class="rg-line" cx="50" cy="50" r="49.4"/><circle class="rg-dots" cx="50" cy="50" r="46.4"/><circle class="rg-gem" cx="50" cy="0.8" r="0.95"/><circle class="rg-gem rg-gem--dim" cx="50" cy="99.2" r="0.6"/></svg></div>
+    <div class="hero-ring hero-ring--b"><svg viewBox="0 0 100 100" focusable="false"><circle class="rg-line" cx="50" cy="50" r="49.5"/><circle class="rg-ticks" cx="50" cy="50" r="47.6"/><path class="rg-cardinal" d="M50 0.3V4.4M50 95.6V99.7M0.3 50H4.4M95.6 50H99.7"/><circle class="rg-gem" cx="0.9" cy="50" r="0.85"/></svg></div>
+    <div class="hero-ring hero-ring--c"><svg viewBox="0 0 100 100" focusable="false"><circle class="rg-line" cx="50" cy="50" r="49.6"/><circle class="rg-line rg-line--dim" cx="50" cy="50" r="48.2"/><circle class="rg-arc" cx="50" cy="50" r="49.6"/><circle class="rg-degrees" cx="50" cy="50" r="46.9"/></svg></div>
+  </div>
+  <div class="hero-veil" aria-hidden="true"></div>
+  <div class="hero-motes" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+  <div class="pub-wrap hero-inner">
     <div class="hero-copy">
-      <p class="eyebrow eyebrow--dark">Campaign management, reimagined</p>
-      <h1 id="hero-title">Your world. Your party. Your adventure.</h1>
-      <p class="lede">Everything you need to bring a tabletop campaign together. Organize your world, manage your characters, prepare encounters, and keep your players connected.</p>
-      <div class="cta-row">
+      <p class="eyebrow eyebrow--dark hero-eyebrow"><span>Tabletop campaign management</span></p>
+      <h1 id="hero-title"><span class="hero-line">Where legends</span> <span class="hero-line">unfold.</span></h1>
+      <p class="lede">A complete, immersive digital workspace for Dungeon Masters and adventurers. Build lore, manage encounters, and connect your party.</p>
+      <div class="cta-row cta-row--center">
         {%- if signed_in %}
         <a class="pub-btn pub-btn--primary pub-btn--lg" href="{{ resume.url if resume else url_for('campaigns_list') }}">{{ 'Continue to ' ~ resume.name if resume else 'Open your campaigns' }}</a>
         {%- else %}
         <a class="pub-btn pub-btn--primary pub-btn--lg" href="{{ url_for('register') }}">Get started</a>
         {%- endif %}
-        <a class="pub-btn pub-btn--ghost pub-btn--lg" href="#features">Explore features</a>
+        <a class="pub-btn pub-btn--ghost pub-btn--lg hero-more" href="#features">Explore features {{ icon('arrow-left') }}</a>
       </div>
       <p class="reassure">{% if signed_in %}Welcome back, {{ who }}.{% else %}Built for Dungeon Masters and players alike.{% endif %}</p>
     </div>
-    <div class="hero-visual">
-      <figure class="shot shot--hero shot--empty" data-slot="IMG-01" aria-hidden="true"></figure>{#- IMG-01: hero product preview: campaign overview / dashboard -#}
-      <figure class="shot shot--float shot--empty" data-slot="IMG-01b" aria-hidden="true"></figure>{#- IMG-01b: hero overlay: a character card -#}
-    </div>
+    {%- set hero_pips = {'kael': 6, 'sera': 6, 'thalric': 4} %}
+    <ul class="hero-cards" aria-label="A glimpse of what is inside Oaken">
+      <li class="hero-slot hero-slot--party" data-par="9">
+        <div class="hero-card hero-party">
+          <p class="hero-label">Active party</p>
+          <ul class="hero-members">
+            {%- for m in party[:3] %}
+            <li class="hero-member">
+              <span class="hero-face"><img src="{{ url_for('static', filename='assets/landing/' ~ m.img ~ '.webp') }}" alt="" width="144" height="144" decoding="async"><b>L1</b></span>
+              <span class="hero-mname">{{ m.name.split(' ')[0] }}</span>
+              <span class="hero-mclass">{{ m.cls }}</span>
+              <span class="hero-pips" role="img" aria-label="{{ hero_pips[m.id] }} of 6 hit point pips">{% for i in range(6) %}<i{% if i < hero_pips[m.id] %} class="is-on"{% endif %}></i>{% endfor %}</span>
+            </li>
+            {%- endfor %}
+          </ul>
+        </div>
+      </li>
+      <li class="hero-slot hero-slot--map" data-par="14">
+        <div class="hero-card hero-mapcard">
+          <p class="hero-label">Campaign map</p>
+          <div class="hero-contours">
+            <svg viewBox="0 0 160 110" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
+              <path class="hc hc--river" pathLength="1" d="M-4 94C26 84 46 98 80 90S132 72 164 84"/>
+              <path class="hc" pathLength="1" d="M18 58C14 38 34 16 62 14C88 12 112 8 134 24C150 36 148 62 138 80C126 100 98 104 74 100C46 96 22 82 18 58Z"/>
+              <path class="hc" pathLength="1" d="M30 58C28 42 44 26 64 25C86 24 106 22 122 34C134 44 132 62 124 75C114 90 94 92 76 89C54 86 32 74 30 58Z"/>
+              <path class="hc" pathLength="1" d="M44 58C43 46 54 36 68 35C84 34 98 33 108 41C116 48 114 60 108 69C100 79 86 80 74 78C58 76 45 69 44 58Z"/>
+              <path class="hc" pathLength="1" d="M58 57C58 50 64 45 72 45C82 44 90 45 96 50C101 55 100 62 95 67C89 72 80 73 72 71C64 69 58 64 58 57Z"/>
+              <path class="hc" pathLength="1" d="M70 56C70 52 74 50 79 50C84 50 88 52 88 56C88 60 84 63 79 63C74 63 70 60 70 56Z"/>
+            </svg>
+            <span class="hero-pin" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M12 21.5s-6.3-5.4-6.3-10.4a6.3 6.3 0 1112.6 0c0 5-6.3 10.4-6.3 10.4z"/><circle cx="12" cy="11" r="2.3"/></svg></span>
+          </div>
+          <p class="hero-place">Goblin Attack</p>
+        </div>
+      </li>
+      <li class="hero-slot hero-slot--dice" data-par="12">
+        <div class="hero-card hero-dice" data-hero-dice-card>
+          <button type="button" class="hero-roll" data-hero-dice aria-label="Roll a d20 for initiative"></button>
+          <p class="hero-label">Dice roll</p>
+          <span class="hero-die" aria-hidden="true">
+            <svg viewBox="0 0 24 24" focusable="false"><path d="M12 2.2l8.6 4.9v9.8L12 21.8l-8.6-4.9V7.1z"/><path d="M12 2.2l8.6 14.7H3.4zM3.4 7.1L12 21.8l8.6-14.7M3.4 16.9h17.2"/></svg>
+            <b data-hero-face>19</b>
+          </span>
+          <p class="hero-cap" aria-live="polite">Initiative: <b data-hero-total>22</b><em data-hero-note></em></p>
+        </div>
+      </li>
+      <li class="hero-slot hero-slot--session" data-par="10">
+        <div class="hero-card hero-session">
+          <p class="hero-label">Session 14</p>
+          <p class="hero-stitle">The Whispering Woods</p>
+          <p class="hero-swhen">{{ icon('calendar') }}Saturday, 8:00 PM</p>
+          <p class="hero-rsvp"><span class="hero-avatars" aria-hidden="true">{% for m in party %}<img src="{{ url_for('static', filename='assets/landing/' ~ m.img ~ '.webp') }}" alt="" width="144" height="144" decoding="async">{% endfor %}</span>4 players RSVP&rsquo;d</p>
+        </div>
+      </li>
+    </ul>
   </div>
 </section>
 

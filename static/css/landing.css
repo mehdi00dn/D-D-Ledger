@@ -78,26 +78,13 @@ h3 { font-family: var(--font-display); font-size: 1.18rem; font-weight: 500; lin
 .eyebrow-num { font-weight: 500; }
 
 /* ---------- Hero ---------- */
-.hero {
-  position: relative; overflow: hidden;
-  padding-block: clamp(48px, 7vw, 104px) clamp(56px, 8vw, 112px);
-  /* the painting sits under two scrims: one from the left (the copy is there) and one that melts the bottom edge into the page */
-  background:
-    linear-gradient(to bottom, transparent 65%, var(--forest) 100%),
-    linear-gradient(90deg, rgba(15, 18, 15, 0.92) 0%, rgba(15, 18, 15, 0.86) 46%, rgba(15, 18, 15, 0.35) 70%, rgba(15, 18, 15, 0.1) 100%),
-    var(--bg-cliffs) center / cover no-repeat,
-    var(--forest);
-}
-.hero-grid { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap: clamp(32px, 5vw, 72px); align-items: center; }
-.hero h1 { margin-block-end: 24px; }
-.hero .lede { color: var(--on-dark-2); margin-block-end: 34px; }
+/* the hero itself (the painting, the rings, the cards) is in landing-hero.css (DL-196) */
 .cta-row { display: flex; flex-wrap: wrap; gap: 12px; }
 .cta-row--center { justify-content: center; }
 /* a phone stacks the two buttons at one full width, instead of two different widths */
 @media (max-width: 480px) { .cta-row { flex-direction: column; } .cta-row .pub-btn { inline-size: 100%; } }
 .reassure { margin-block-start: 22px; font-size: 14.5px; color: var(--on-dark-2); }
 .reassure a { color: var(--on-dark); text-decoration-color: var(--brass); text-underline-offset: 3px; }
-.hero-visual { position: relative; padding-block-end: 8%; }
 .shot {
   border-radius: 12px; overflow: hidden;
   border: 1px solid rgba(237, 228, 207, 0.18);
@@ -108,33 +95,8 @@ h3 { font-family: var(--font-display); font-size: 1.18rem; font-weight: 500; lin
 /* An empty frame: the slot for a screenshot that has not been made yet (data-slot names it).  When the image is ready, put an
    <img> inside the figure, drop shot--empty and aria-hidden, and give it real alt text. */
 .shot--empty { aspect-ratio: 16 / 10; background: linear-gradient(160deg, #2a3029, #1d221e); }
-.shot--float.shot--empty { aspect-ratio: 64 / 44; }
 .shot--inset.shot--empty, .shot--small.shot--empty { aspect-ratio: 8 / 5; }
 .feature--light .shot--empty { background: linear-gradient(160deg, #f3ecda, #e0d4b6); }
-.shot--float { position: absolute; inset-inline-start: -6%; inset-block-end: 0; inline-size: 38%; box-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.75); }
-@media (prefers-reduced-motion: no-preference) {
-  .hero-copy > * { animation: settle 620ms var(--ease-out) both; }
-  .hero-copy > :nth-child(2) { animation-delay: 70ms; }
-  .hero-copy > :nth-child(3) { animation-delay: 140ms; }
-  .hero-copy > :nth-child(4) { animation-delay: 210ms; }
-  .hero-copy > :nth-child(5) { animation-delay: 280ms; }
-  .hero-visual { animation: settle 700ms 180ms var(--ease-out) both; }
-  .shot--float { animation: settle 700ms 360ms var(--ease-out) both; }
-  @keyframes settle { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
-}
-@media (max-width: 900px) {
-  /* one column: the copy is over the whole picture, so the scrim is even instead of coming from the left */
-  .hero {
-    background:
-      linear-gradient(to bottom, transparent 78%, var(--forest) 100%),
-      linear-gradient(rgba(15, 18, 15, 0.84), rgba(15, 18, 15, 0.8)),
-      var(--bg-cliffs) 62% center / cover no-repeat,
-      var(--forest);
-  }
-  .hero-grid { grid-template-columns: 1fr; }
-  .hero-visual { max-inline-size: 640px; }
-  .shot--float { inset-inline-start: -2%; inline-size: 40%; }
-}
 
 /* ---------- Value strip ---------- */
 .strip { background: var(--charcoal); border-block: 1px solid var(--line-dark); }
@@ -231,7 +193,7 @@ h3 { font-family: var(--font-display); font-size: 1.18rem; font-weight: 500; lin
 .closing .lede { color: var(--on-dark-2); margin-block-end: 34px; }
 
 @media (prefers-contrast: more) {
-  .strip-item p, .hero .lede, .reassure { color: var(--on-dark); }
+  .strip-item p, .reassure { color: var(--on-dark); }
   .shot { border-color: currentColor; }
-  .hero, .closing { background-image: none; }
+  .closing { background-image: none; }
 }
