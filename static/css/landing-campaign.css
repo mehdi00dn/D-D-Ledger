@@ -1,0 +1,197 @@
+/* DL-191: the landing page's campaign card (section 01, IMG-02), redone from the Ashen Road concept.
+   One dark frame with a painted cover.  Three pieces float above it on their own layers: the party's portraits, the hero's card and the quest list.
+   With a mouse (and no reduced motion) the script tilts the whole frame a few degrees and the layers slide against each other; the cast shadows stay on
+   the frame, so the pieces seem to hover over it.  Without the script, or on a touch screen, the frame is flat and the shadows alone still make it layered.
+   Loaded after landing-previews.css.  Every class starts with lp- (landing-previews.css explains why).  No inline styles (the Content-Security-Policy forbids them).
+   Motion is transform and opacity only. */
+
+.lp-camp {
+  --cb-base: #1d211c;                                         /* the frame's base, a shade deeper than charcoal so the painting and the cards both read against it */
+  --cb-pad: clamp(14px, 3.6cqi, 26px);
+  --cb-gap: clamp(10px, 2.4cqi, 16px);
+  --cb-radius: clamp(18px, 3.8cqi, 26px);
+  --cb-card-radius: clamp(14px, 2.7cqi, 18px);
+  --cb-compass: clamp(40px, 9.4cqi, 64px);
+  --cb-brand-gap: clamp(10px, 2.4cqi, 17px);
+  --cb-indent: calc(var(--cb-compass) + var(--cb-brand-gap) * 2 + 1px);   /* the portraits line up under the title, past the compass */
+  --cb-tok: clamp(46px, 9.4cqi, 64px);
+  --cb-tok-gap: clamp(10px, 2.4cqi, 16px);
+  --cb-glass: #1f241d;                                        /* the quest panel's surface; the unticked rings are filled with it so the timeline line passes behind them */
+}
+
+/* the figure is only a stage now: the frame itself is .lp-board, so the pieces above it are free to leave its plane */
+.shot.lp-camp, .feature--light .shot.lp-camp { overflow: visible; border: 0; border-radius: 0; background: none; box-shadow: none; inline-size: min(100%, 760px); margin-inline: auto; }   /* a width of its own: an inline-size container with auto margins would collapse to nothing */
+.lp-persp, .lp-tilt { position: relative; }
+
+/* ---------- the frame ---------- */
+.lp-board {
+  position: absolute; inset: 0; overflow: hidden; border-radius: var(--cb-radius);
+  background: var(--cb-base); border: 1px solid rgba(237, 228, 207, 0.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 2px 4px rgba(0, 0, 0, 0.28), 0 18px 32px -14px rgba(0, 0, 0, 0.5), 0 50px 90px -34px rgba(0, 0, 0, 0.8);
+}
+.lp-paint { position: absolute; inset: 0 0 auto 0; block-size: 66%; background:
+  linear-gradient(180deg, rgba(14, 17, 13, 0) 36%, var(--cb-base) 100%),                       /* the painting melts into the base */
+  linear-gradient(90deg, rgba(14, 17, 13, 0.86) 0%, rgba(14, 17, 13, 0.52) 34%, rgba(14, 17, 13, 0.05) 72%),   /* dark behind the title, open on the right */
+  linear-gradient(180deg, rgba(14, 17, 13, 0.36) 0%, rgba(14, 17, 13, 0) 34%),
+  var(--bg-valley) 72% 30% / cover no-repeat; }
+/* a soft light that follows the mouse across the frame; the script moves it, it fades in only while the frame is live */
+.lp-sheen { position: absolute; inset-inline-start: 4%; inset-block-start: -30%; inline-size: 92%; block-size: 160%; opacity: 0; pointer-events: none;
+  background: radial-gradient(closest-side, rgba(255, 238, 200, 0.16), rgba(255, 238, 200, 0.05) 55%, rgba(255, 238, 200, 0) 100%); transition: opacity 400ms ease; }
+.lp-camp.is-live .lp-sheen { opacity: 1; }
+
+/* ---------- the deck: everything that sits on the frame, laid out on one grid ---------- */
+.lp-deck { position: relative; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); grid-template-areas: "top top" "rail rail" "hero quests";
+  gap: clamp(12px, 2.6cqi, 18px) var(--cb-gap); padding: var(--cb-pad); }
+.lp-top, .lp-rail, .lp-heroes, .lp-quests, .lp-cast { position: relative; min-inline-size: 0; }
+.lp-top { grid-area: top; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px var(--cb-gap); }
+
+.lp-brand { display: flex; align-items: center; gap: var(--cb-brand-gap); min-inline-size: 0; }
+.lp-compass { flex: none; inline-size: var(--cb-compass); block-size: var(--cb-compass); color: var(--oak-brass-300); opacity: 0.92; }
+.lp-vrule { align-self: stretch; flex: none; inline-size: 1px; min-block-size: 2.6em; background: linear-gradient(180deg, rgba(237, 228, 207, 0), rgba(237, 228, 207, 0.26) 22%, rgba(237, 228, 207, 0.26) 78%, rgba(237, 228, 207, 0)); }
+.lp-titles { display: grid; gap: 6px; min-inline-size: 0; }
+.lp-scene-title { font: 500 clamp(1.6rem, 5.3cqi, 2.4rem)/1.02 var(--font-display); letter-spacing: -0.015em; color: var(--oak-parchment-50); text-shadow: 0 2px 22px rgba(0, 0, 0, 0.55); }
+.lp-scene-sub { max-inline-size: 24ch; font: italic 400 clamp(0.8rem, 2.2cqi, 0.95rem)/1.35 var(--font-display); color: rgba(237, 228, 207, 0.82); text-wrap: balance; text-shadow: 0 1px 12px rgba(0, 0, 0, 0.6); }
+
+/* next session and the DM: one small dark pill, top right */
+.lp-session { display: inline-flex; align-items: center; gap: 11px; flex: none; padding: 6px 12px; border: 1px solid rgba(237, 228, 207, 0.15); border-radius: 12px; background: rgba(18, 20, 16, 0.72);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 6px 14px -6px rgba(0, 0, 0, 0.6); font-size: clamp(11.5px, 1.9cqi, 12.5px); color: var(--oak-parchment-100); white-space: nowrap; }
+.lp-session-item { display: inline-flex; align-items: center; gap: 7px; }
+.lp-session .icon { inline-size: 16px; block-size: 16px; color: var(--oak-brass-300); }
+.lp-session-sep { inline-size: 1px; block-size: 16px; background: rgba(237, 228, 207, 0.24); }
+
+/* ---------- the party: round portraits that pick who is on the card ---------- */
+.lp-rail { grid-area: rail; display: flex; gap: var(--cb-tok-gap); margin-inline-start: var(--cb-indent); padding-block: 4px 2px; }
+.lp-rail-btn {
+  position: relative; display: block; flex: none; inline-size: var(--cb-tok); aspect-ratio: 1; padding: 0; border: 0; border-radius: 50%; overflow: hidden;
+  background: rgba(255, 252, 244, 0.7); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+  box-shadow: 0 0 0 2px rgba(237, 228, 207, 0.34);
+}
+.lp-rail-btn img { display: block; inline-size: 100%; block-size: 100%; object-fit: cover; }
+.lp-rail-btn::after { content: ''; position: absolute; inset: 0; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(20, 14, 6, 0.24); pointer-events: none; }
+.lp-rail-btn[aria-checked="false"] img { opacity: 0.82; }
+.lp-rail-btn[aria-checked="true"] { box-shadow: 0 0 0 2.5px var(--oak-brass-300), 0 0 0 6px rgba(210, 181, 116, 0.24), 0 0 20px 2px rgba(210, 181, 116, 0.34); }
+@media (hover: hover) {
+  .lp-rail-btn:hover { box-shadow: 0 0 0 2px var(--oak-brass-300); }
+  .lp-rail-btn[aria-checked="true"]:hover { box-shadow: 0 0 0 2.5px var(--oak-brass-300), 0 0 0 6px rgba(210, 181, 116, 0.24), 0 0 20px 2px rgba(210, 181, 116, 0.34); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .lp-rail-btn { transition: transform 200ms var(--lp-ease), box-shadow 200ms ease; }
+  .lp-rail-btn img { transition: opacity 200ms ease; }
+  .lp-rail-btn[aria-checked="true"] { transform: translateY(-3px); }
+  .lp-rail-btn:active { transform: scale(0.95); }
+  .lp-rail-btn[aria-checked="true"]:active { transform: translateY(-3px) scale(0.95); }
+}
+
+/* ---------- the shadows the floating pieces cast on the frame ----------
+   Empty boxes in the same grid cells as the pieces, left on the frame's plane.  A shadow that rode with its card would look like a glow; these stay behind
+   when the card slides over them, which is what makes the card look lifted. */
+.lp-cast { pointer-events: none; }
+.lp-cast-rail { grid-area: rail; display: flex; gap: var(--cb-tok-gap); margin-inline-start: var(--cb-indent); padding-block: 4px 2px; }
+.lp-cast-rail i { flex: none; inline-size: var(--cb-tok); aspect-ratio: 1; border-radius: 50%; box-shadow: 0 16px 18px -8px rgba(0, 0, 0, 0.72), 0 6px 8px -4px rgba(0, 0, 0, 0.5); }
+.lp-cast-hero { grid-area: hero; border-radius: var(--cb-card-radius); box-shadow: 0 30px 34px -14px rgba(0, 0, 0, 0.72), 0 12px 16px -8px rgba(0, 0, 0, 0.5); }
+.lp-cast-quests { grid-area: quests; border-radius: var(--cb-card-radius); box-shadow: 0 30px 34px -14px rgba(0, 0, 0, 0.72), 0 12px 16px -8px rgba(0, 0, 0, 0.5); }
+
+/* ---------- the hero's card: paper, with the portrait spilling in from the left ---------- */
+.lp-heroes { grid-area: hero; display: grid; }                    /* the four cards share one cell, so the card never changes size when you pick someone else */
+.lp-hero { grid-area: 1 / 1; display: grid; grid-template-columns: minmax(0, 0.74fr) minmax(0, 1fr); align-items: stretch; overflow: hidden;
+  border: 1px solid rgba(98, 70, 30, 0.4); border-radius: var(--cb-card-radius); box-shadow: inset 0 1px 0 rgba(255, 252, 244, 0.78), inset 0 0 0 1px rgba(255, 252, 244, 0.22), 0 1px 2px rgba(30, 20, 8, 0.4); }
+.lp-hero-art { position: relative; min-inline-size: 0; }
+.lp-hero-art img { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: cover; object-position: 40% 6%; transform: scale(1.06); transform-origin: 30% 0;
+  -webkit-mask-image: linear-gradient(90deg, #000 56%, transparent 100%); mask-image: linear-gradient(90deg, #000 56%, transparent 100%); }   /* the portrait's own paper melts into the card's */
+.lp-hero-body { display: grid; align-content: center; justify-items: start; gap: 7px; min-inline-size: 0; padding: 14px 14px 12px 0; }
+.lp-hero-name { font: 500 clamp(1.15rem, 3.7cqi, 1.5rem)/1.08 var(--font-display); letter-spacing: -0.01em; color: var(--paper-ink); text-wrap: balance; }
+.lp-hero-class { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--paper-ink-dim); }
+.lp-vital { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; inline-size: 100%; margin-block-start: 3px; padding-block-start: 9px; border-block-start: 1px solid var(--paper-line); }
+.lp-vital li { display: grid; grid-template-columns: auto auto; grid-template-rows: auto auto; justify-content: center; align-items: center; column-gap: 6px; padding: 5px 6px; border-radius: 14px; background: rgba(120, 90, 40, 0.09); }
+.lp-vital .lp-stat-ico { grid-row: 1 / 3; inline-size: 17px; block-size: 17px; }
+.lp-vital b { font: 500 1.55rem/1 var(--font-display); color: var(--paper-ink); }
+.lp-vital span { font: 600 9.5px/1.2 var(--font-body); letter-spacing: 0.1em; text-transform: uppercase; color: var(--paper-ink-dim); }
+.lp-badges { display: flex; flex-wrap: wrap; gap: 4px; padding-block-start: 8px; border-block-start: 1px solid var(--paper-line); inline-size: 100%; }
+.lp-badges li { display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px 4px 6px; border-radius: 999px; background: rgba(120, 90, 40, 0.1); font: 500 11px/1.2 var(--font-body); color: var(--paper-ink-dim); white-space: nowrap; }
+.lp-badges .icon { inline-size: 13px; block-size: 13px; color: var(--paper-accent-ink); fill: currentColor; }
+.lp-spark { flex: none; inline-size: 13px; block-size: 13px; color: var(--paper-accent-ink); }
+.lp-view { display: inline-flex; align-items: center; gap: 6px; align-self: end; justify-self: end; margin-block-start: 1px; font: 500 0.95rem/1.2 var(--font-display); color: var(--paper-ink); text-decoration: none; }
+.lp-view .icon { inline-size: 14px; block-size: 14px; transform: rotate(180deg); }          /* the app's left arrow, turned to point on */
+@media (hover: hover) { .lp-view:hover { color: var(--paper-accent-ink); text-decoration: underline; text-underline-offset: 3px; } }
+/* picking another hero is a transition, not a keyframe, so it can be interrupted and retargeted when someone clicks through the party quickly */
+.lp-hero { transition: opacity 220ms ease-out; }
+.lp-hero.is-off { visibility: hidden; opacity: 0; pointer-events: none; transition: opacity 150ms ease-in, visibility 0s linear 150ms; }
+@media (prefers-reduced-motion: no-preference) {
+  .lp-hero { transition: opacity 240ms ease-out, transform 300ms var(--lp-ease); }
+  .lp-hero.is-off { transform: translateY(8px) scale(0.985); transition: opacity 150ms ease-in, transform 200ms ease-in, visibility 0s linear 200ms; }
+  .lp-view .icon { transition: transform 200ms var(--lp-ease); }
+  .lp-view:hover .icon { transform: rotate(180deg) translateX(-3px); }
+}
+
+/* ---------- the quests: a dark panel, a progress bar, and a timeline of steps ---------- */
+.lp-quests { grid-area: quests; padding: 14px 16px 6px; border: 1px solid rgba(237, 228, 207, 0.18); border-radius: var(--cb-card-radius);
+  background: linear-gradient(180deg, #282e26, var(--cb-glass) 55%, #1b1f19); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 1px 2px rgba(0, 0, 0, 0.4); }
+.lp-quests-head { display: flex; align-items: center; gap: 12px; }
+.lp-quests-tile { display: grid; place-items: center; flex: none; inline-size: 34px; block-size: 34px; border: 1px solid rgba(237, 228, 207, 0.14); border-radius: 10px; background: rgba(237, 228, 207, 0.05); color: var(--oak-brass-300); }
+.lp-quests-tile .icon { inline-size: 19px; block-size: 19px; }
+.lp-quests-title { font: 500 1.45rem/1.1 var(--font-display); color: var(--oak-parchment-50); }
+.lp-count { font: 500 1.1rem/1 var(--font-display); font-variant-numeric: tabular-nums; color: var(--oak-parchment-200); white-space: nowrap; }
+.lp-rule { position: relative; flex: 1; min-inline-size: 24px; block-size: 6px; border-radius: 3px; background: rgba(237, 228, 207, 0.13); overflow: hidden; }
+.lp-rule-fill { position: absolute; inset: 0; border-radius: 3px; background: var(--oak-moss-300); transform-origin: left center; transform: scaleX(var(--p, 0.333)); }   /* 0.333: the first state, one of three done */
+.lp-quests.is-complete .lp-count { color: var(--oak-brass-300); }
+.lp-quests.is-complete .lp-rule-fill { background: var(--oak-brass-300); }
+
+.lp-steps { display: grid; margin-block-start: 12px; border-block-start: 1px solid rgba(237, 228, 207, 0.12); }
+.lp-steps li { position: relative; }
+.lp-steps li + li::before { content: ''; position: absolute; inset-block-start: 0; inset-inline: 40px 0; block-size: 1px; background: rgba(237, 228, 207, 0.11); }   /* the hairline starts after the timeline */
+.lp-step { position: relative; display: flex; align-items: center; gap: 14px; min-block-size: 56px; margin-inline: -8px; padding: 8px; border-radius: 10px; cursor: pointer; }
+.lp-step input { position: absolute; inline-size: 1px; block-size: 1px; opacity: 0; }
+.lp-ring { position: relative; z-index: 1; flex: none; inline-size: 26px; block-size: 26px; border: 1.5px solid rgba(237, 228, 207, 0.5); border-radius: 50%; background: var(--cb-glass); }
+.lp-ring::after { content: ''; position: absolute; inset-inline-start: 8px; inset-block-start: 3px; inline-size: 6px; block-size: 12px; border: solid #fbf6e9; border-width: 0 2px 2px 0; transform: rotate(45deg) scale(0); }
+/* the timeline: a line from this step's ring down to the next one's; it fills in once this step is done */
+.lp-line { position: absolute; z-index: 0; inset-inline-start: 21px; inset-block-start: 50%; inline-size: 2px; block-size: 100%; margin-inline-start: -1px; background: rgba(237, 228, 207, 0.2); }
+.lp-steps li:last-child .lp-line { display: none; }
+.lp-step input:checked ~ .lp-line { background: var(--oak-moss-500); }
+.lp-step input:checked + .lp-ring { background: var(--oak-moss-500); border-color: var(--oak-moss-300); }
+.lp-step input:checked + .lp-ring::after { transform: rotate(45deg) scale(1); }
+.lp-step input:focus-visible + .lp-ring { outline: 2px solid var(--oak-brass-300); outline-offset: 3px; }
+.lp-step-text { display: grid; gap: 2px; min-inline-size: 0; }
+.lp-step-text b { font: 500 1.06rem/1.2 var(--font-display); color: var(--oak-parchment-50); }
+.lp-step-text span { font: 400 0.8rem/1.3 var(--font-body); color: rgba(237, 228, 207, 0.6); }
+.lp-step input:checked ~ .lp-step-text b { color: rgba(237, 228, 207, 0.78); }
+@media (hover: hover) { .lp-step:hover { background: rgba(237, 228, 207, 0.05); } .lp-step:hover .lp-ring { border-color: var(--oak-brass-300); } .lp-step input:checked:hover + .lp-ring { border-color: var(--oak-moss-300); } }
+@media (prefers-reduced-motion: no-preference) {
+  .lp-step { transition: background-color 160ms ease; }
+  .lp-ring { transition: background-color 160ms ease, border-color 160ms ease, transform 160ms var(--lp-ease); }
+  .lp-step:active .lp-ring { transform: scale(0.92); }
+  .lp-ring::after { transition: transform 180ms var(--lp-ease); }
+  .lp-line { transition: background-color 220ms ease; }
+  .lp-step-text b { transition: color 200ms ease; }
+  .lp-rule-fill { transition: transform 260ms var(--lp-ease), background-color 200ms ease; }
+  .lp-count { transition: color 200ms ease; }
+}
+
+/* ---------- Entrance ----------
+   The layers come in with the individual translate property (not transform), because the script owns each layer's transform once the frame is live. */
+@media (prefers-reduced-motion: no-preference) {
+  .lp-reveal:not(.is-in) .lp-in { opacity: 0; translate: 0 18px; }
+  .lp-reveal.is-in .lp-in { animation: lp-in 560ms var(--lp-ease) both; }
+  .lp-reveal.is-in .lp-in-2 { animation-delay: 90ms; }
+  .lp-reveal.is-in .lp-in-3 { animation-delay: 160ms; }
+  .lp-reveal.is-in .lp-in-4 { animation-delay: 240ms; }
+  @keyframes lp-in { from { opacity: 0; translate: 0 18px; } to { opacity: 1; translate: 0 0; } }
+}
+
+/* ---------- Live: the pointer is over the frame (or it is still settling).  The script sets the transforms; this only prepares the layers for them. ---------- */
+.lp-camp.is-live .lp-tilt, .lp-camp.is-live .lp-deck { transform-style: preserve-3d; }
+.lp-camp.is-live .lp-tilt, .lp-camp.is-live [data-depth] { will-change: transform; }
+
+/* ---------- Narrow frames (the frame, not the window, is measured): the pieces stack ---------- */
+@container (max-width: 620px) {
+  .lp-top { flex-wrap: wrap; }                                   /* the session pill drops under the title when the two no longer fit side by side */
+}
+@container (max-width: 560px) {
+  .lp-deck { grid-template-columns: 1fr; grid-template-areas: "top" "rail" "hero" "quests"; }
+  .lp-rail, .lp-cast-rail { margin-inline-start: 0; }
+  .lp-hero { grid-template-columns: minmax(0, 0.62fr) minmax(0, 1fr); }
+  .lp-hero-body { padding-block: 12px; }
+  .lp-step { min-block-size: 58px; }                            /* a thumb-sized row */
+}
+@container (max-width: 400px) {
+  .lp-session { white-space: normal; flex-wrap: wrap; }
+}

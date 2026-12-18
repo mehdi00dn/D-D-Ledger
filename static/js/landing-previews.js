@@ -1,4 +1,4 @@
-// DL-186, DL-187, DL-188, DL-189: the landing page previews.  Small working scenes from the product that fill the frames on the home page.  Demo data only: every control
+// DL-186, DL-187, DL-188, DL-189, DL-191: the landing page previews.  Small working scenes from the product that fill the frames on the home page.  Demo data only: every control
 // changes state in this page and nothing is saved, sent or read.  Without this script a preview still shows its first state (the markup carries it);
 // the script only makes it respond.  Pieces are found by data-lp="name" and set up one at a time, so one that is missing from the page, or one that
 // breaks, never stops the rest.
@@ -27,7 +27,164 @@
     if (meter) meter.style.setProperty('--p', total ? (done / total).toFixed(3) : '0');
   }
 
+  // -- 01 to 04, DL-191, DL-192, DL-194 and DL-195: the lean (the campaign card, the character frame, the battle tracker and the map).  With a mouse (and no reduced motion) the frame tips a few degrees toward the pointer, and the three floating layers (the party,
+  //    the hero's card, the quests) slide against it by their height above it, which is what makes them look lifted.  The shadows they cast stay on the frame.
+  //    The motion is one critically damped spring on the pointer's position (x and y, -1 to 1), so it eases in, never overshoots, and can be re-aimed at any moment without a jolt.
+  //    Only transforms are written, and only to the stage and the layers.  The frame is "live" (3D transforms set, layers promoted) from the pointer's arrival until the spring has settled
+  //    back at rest, then every inline style is removed again so the resting card is drawn flat and crisp.  Touch screens, no-hover devices and reduced motion never tilt. --
+  function tilt(root) {
+    var persp = $$('[data-persp]', root)[0], stage = $$('[data-tilt]', root)[0], sheen = $$('[data-sheen]', root)[0];
+    if (!persp || !stage) return;
+
+    var TURN_X = 7;          // degrees of left/right lean at the frame's edge
+    var TURN_Y = 5;          // degrees of up/down lean
+    var RESPONSE = 0.6;      // seconds for the lean to settle: longer is floatier
+    var PERSPECTIVE = 2.4;   // the viewing distance, in frame widths: larger is flatter
+    var SLIDE = 0.55;        // pixels a layer slides at full lean, for each percent of the frame's width it floats above it
+
+    var layers = $$('[data-depth]', root).map(function (el) { return { el: el, d: parseFloat(el.getAttribute('data-depth')) || 0, z: 0, k: 1 }; });
+    var s = { x: 0, y: 0 }, v = { x: 0, y: 0 }, t = { x: 0, y: 0 };       // where it is, how fast it is moving, where it is heading
+    var omega = 2 * Math.PI / RESPONSE;
+    var live = false, raf = 0, last = 0, w = 0, h = 0;
+
+    function allowed() {
+      return window.matchMedia('(hover: hover) and (pointer: fine)').matches && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    }
+    function clamp(n) { return n < -1 ? -1 : n > 1 ? 1 : n; }
+
+    function engage() {
+      w = persp.offsetWidth; h = persp.offsetHeight;
+      var p = w * PERSPECTIVE;
+      persp.style.perspective = p.toFixed(1) + 'px';
+      layers.forEach(function (l) {
+        l.z = l.d / 100 * w;
+        l.k = 1 - l.z / p;     // each layer is shrunk about the vanishing point by exactly what the perspective will magnify it, so at rest it sits where the flat layout put it
+        l.el.style.transformOrigin = (w / 2 - l.el.offsetLeft).toFixed(1) + 'px ' + (h / 2 - l.el.offsetTop).toFixed(1) + 'px';
+      });
+      root.classList.add('is-live');
+      live = true;
+    }
+    function release() {
+      persp.style.perspective = '';
+      stage.style.transform = '';
+      layers.forEach(function (l) { l.el.style.transform = ''; l.el.style.transformOrigin = ''; });
+      root.classList.remove('is-live');
+      live = false;
+    }
+    function apply() {
+      stage.style.transform = 'rotateX(' + (-s.y * TURN_Y).toFixed(3) + 'deg) rotateY(' + (s.x * TURN_X).toFixed(3) + 'deg)';
+      layers.forEach(function (l) {
+        l.el.style.transform = 'translate3d(' + (s.x * l.d * SLIDE).toFixed(2) + 'px,' + (s.y * l.d * SLIDE).toFixed(2) + 'px,' + l.z.toFixed(1) + 'px) scale(' + l.k.toFixed(5) + ')';
+      });
+      if (sheen) sheen.style.transform = 'translate3d(' + (s.x * w * 0.42).toFixed(1) + 'px,' + (s.y * h * 0.35).toFixed(1) + 'px,0)';
+    }
+    function step(dt) {      // small fixed steps, so a slow frame cannot make the spring unstable
+      var n = Math.max(1, Math.ceil(dt * 120)), dd = dt / n;
+      for (var i = 0; i < n; i++) {
+        v.x += (-omega * omega * (s.x - t.x) - 2 * omega * v.x) * dd; s.x += v.x * dd;
+        v.y += (-omega * omega * (s.y - t.y) - 2 * omega * v.y) * dd; s.y += v.y * dd;
+      }
+    }
+    function frame(now) {
+      raf = 0;
+      step(Math.min((now - last) / 1000, 0.05));
+      last = now;
+      var still = Math.abs(s.x - t.x) < 0.0004 && Math.abs(s.y - t.y) < 0.0004 && Math.abs(v.x) < 0.0004 && Math.abs(v.y) < 0.0004;
+      if (!still) { apply(); raf = requestAnimationFrame(frame); return; }
+      s.x = t.x; s.y = t.y; v.x = 0; v.y = 0;
+      if (t.x === 0 && t.y === 0) release(); else apply();       // settled at rest: back to flat.  Settled while the pointer is still: hold the lean, and stop spending frames.
+    }
+    function kick() { if (!raf) { last = performance.now(); raf = requestAnimationFrame(frame); } }
+
+    function aim(e) {
+      if (e.pointerType === 'touch' || !allowed()) return;
+      var r = root.getBoundingClientRect();     // the figure itself never moves, so this is steady while the stage leans
+      var over = e.target && e.target.closest && e.target.closest('button, a, label');
+      var zone = e.target && e.target.closest ? e.target.closest('[data-calm]') : null;      // a piece that works by pointer position (the map)
+      var calm = zone ? (e.buttons ? 0 : parseFloat(zone.getAttribute('data-calm')) || 0.3) : over ? 0.35 : 1;   // over it the lean eases right off, and it levels out while a button is down, so what you drag, measure or brush is exact;  over a control it eases off, so the thing being aimed at barely moves under the pointer
+      t.x = clamp((e.clientX - r.left) / r.width * 2 - 1) * calm;
+      t.y = clamp((e.clientY - r.top) / r.height * 2 - 1) * calm;
+      if (!live) engage();
+      kick();
+    }
+    root.addEventListener('pointerenter', aim);
+    root.addEventListener('pointermove', aim);
+    root.addEventListener('pointerleave', function () { t.x = 0; t.y = 0; if (live) kick(); });
+  }
+
   var pieces = {};
+
+  // -- 00, DL-196: the hero.  Three small jobs, and the page reads the same without any of them: nothing loops while the hero is out of view (it adds .is-away, and the stylesheet pauses every animation),
+  //    its layers ease against the pointer (the further a layer is meant to be from you, the less it moves), and the die can be rolled. --
+  pieces.hero = function (root) {
+    if ('IntersectionObserver' in window) {
+      new IntersectionObserver(function (entries) {
+        entries.forEach(function (e) { root.classList.toggle('is-away', !e.isIntersecting); });
+      }).observe(root);
+    }
+
+    // The die: a d20 for initiative, plus 3.  It tumbles through a few numbers and lands (at once under reduced motion); a natural 20 gets a flash.
+    var rollBtn = $$('[data-hero-dice]', root)[0], dice = $$('[data-hero-dice-card]', root)[0], face = $$('[data-hero-face]', root)[0], total = $$('[data-hero-total]', root)[0], note = $$('[data-hero-note]', root)[0];
+    var busy = false;
+    if (rollBtn && dice && face && total) rollBtn.addEventListener('click', function () {
+      if (busy) return;
+      busy = true;
+      var roll = 1 + Math.floor(Math.random() * 20);
+      function land() {
+        face.textContent = roll;
+        total.textContent = roll + 3;
+        if (note) note.textContent = roll === 20 ? 'Natural 20!' : roll === 1 ? 'Natural 1.' : '';
+        dice.classList.remove('is-rolling');
+        dice.classList.add('is-landed');
+        dice.classList.toggle('is-nat20', roll === 20);
+        dice.classList.toggle('is-nat1', roll === 1);
+        dice.removeAttribute('aria-busy');       // the caption is a live region, so the total is read once, when it lands, not on every number it tumbles through
+        busy = false;
+      }
+      dice.classList.remove('is-landed', 'is-nat20', 'is-nat1');
+      if (reduceMotion) { land(); return; }
+      dice.setAttribute('aria-busy', 'true');
+      dice.classList.add('is-rolling');
+      var n = 0, timer = setInterval(function () {
+        face.textContent = 1 + Math.floor(Math.random() * 20);
+        if (++n >= 8) { clearInterval(timer); land(); }
+      }, 55);
+    });
+
+    // The pointer: one critically damped spring (the same kind as the lean in the previews), so the layers ease in, never overshoot, and can be re-aimed at any moment.
+    // Only transforms are written, only while the pointer is near, and they are cleared again once everything has settled.  Touch, no-hover devices and reduced motion do nothing.
+    if (reduceMotion || !window.matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+    var layers = $$('[data-par]', root).map(function (el) { return { el: el, k: parseFloat(el.getAttribute('data-par')) || 0 }; });
+    var s = { x: 0, y: 0 }, v = { x: 0, y: 0 }, t = { x: 0, y: 0 };
+    var omega = 2 * Math.PI / 0.7, raf = 0, last = 0, live = false;
+    function clamp(n) { return n < -1 ? -1 : n > 1 ? 1 : n; }
+    function apply() {
+      layers.forEach(function (l) { l.el.style.transform = 'translate3d(' + (-s.x * l.k * 1.5).toFixed(2) + 'px,' + (-s.y * l.k).toFixed(2) + 'px,0)'; });
+    }
+    function frame(now) {
+      raf = 0;
+      var dt = Math.min((now - last) / 1000, 0.05), n = Math.max(1, Math.ceil(dt * 120)), dd = dt / n;
+      last = now;
+      for (var i = 0; i < n; i++) {
+        v.x += (-omega * omega * (s.x - t.x) - 2 * omega * v.x) * dd; s.x += v.x * dd;
+        v.y += (-omega * omega * (s.y - t.y) - 2 * omega * v.y) * dd; s.y += v.y * dd;
+      }
+      var still = Math.abs(s.x - t.x) < 0.0004 && Math.abs(s.y - t.y) < 0.0004 && Math.abs(v.x) < 0.0004 && Math.abs(v.y) < 0.0004;
+      if (!still) { apply(); raf = requestAnimationFrame(frame); return; }
+      s.x = t.x; s.y = t.y; v.x = 0; v.y = 0;
+      if (t.x === 0 && t.y === 0) { layers.forEach(function (l) { l.el.style.transform = ''; }); live = false; } else apply();
+    }
+    function kick() { if (!raf) { last = performance.now(); raf = requestAnimationFrame(frame); } }
+    root.addEventListener('pointermove', function (e) {
+      if (e.pointerType === 'touch' || root.classList.contains('is-away')) return;
+      var r = root.getBoundingClientRect();
+      t.x = clamp((e.clientX - r.left) / r.width * 2 - 1);
+      t.y = clamp((e.clientY - r.top) / r.height * 2 - 1);
+      live = true;
+      kick();
+    });
+    root.addEventListener('pointerleave', function () { t.x = 0; t.y = 0; if (live) kick(); });
+  };
 
   // -- 01: the campaign dashboard.  The portraits are a radio group: pick a hero and the card shows them.  The quests tick off and the count and the rule follow. --
   pieces.campaign = function (root) {
@@ -69,6 +226,8 @@
     }
     boxes.forEach(function (b) { b.addEventListener('change', tally); });
     tally();
+
+    tilt(root);
   };
 
   var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -91,7 +250,8 @@
   function die(n) { return 1 + Math.floor(Math.random() * n); }
   function signed(n) { return n < 0 ? '\u2212' + (-n) : '+' + n; }
 
-  // -- 02, part one: the character sheet.  Three tabs (shared by every sheet); an ability tile or an attack rolls into the dice tray at the bottom. --
+  // -- 02, DL-192: the character frame.  Three tabs on its top edge (shared by every sheet); an ability tile or the attack rolls into the dice tray at the bottom of the sheet; the party along the bottom opens a
+  //    character's sheet and art (click, arrow keys, or the arrows at the ends); the pill on a sheet puts that character in the campaign.  It leans with the mouse like section 01 (tilt, above). --
   pieces.sheet = function (root) {
     var tabs = $$('.lp-tab', root);
     function setTab(name, focus) {
@@ -163,81 +323,52 @@
       var b = e.target.closest ? e.target.closest('[data-roll]') : null;
       if (b && root.contains(b)) roll(b);
     });
-  };
 
-  // -- 02, part two: the library.  Pick a card and it opens in the sheet above; filter by Player or NPC; the round button puts a character in the campaign. --
-  pieces.shelf = function (root) {
-    var stack = root.closest('.shot-stack');
-    var sheetRoot = stack ? $$('[data-lp="sheet"]', stack)[0] : null;
-    var sheets = sheetRoot ? $$('[data-sheet]', sheetRoot) : [];
-    var cards = $$('.lp-card', root);
-    var picks = $$('.lp-card-pick', root);
-    var chips = $$('.lp-chip', root);
-    var adds = $$('.lp-add', root);
-    var countEl = $$('[data-shelf-count]', root)[0];
-    var noteEl = $$('[data-shelf-note]', root)[0];
-    var filter = 'all';
-
-    function shown() { return picks.filter(function (p) { return !p.closest('.lp-card').hidden; }); }
-    function pick(btn, focus) {
-      picks.forEach(function (p) {
-        var on = p === btn;
-        p.setAttribute('aria-checked', on ? 'true' : 'false');
-        p.tabIndex = on ? 0 : -1;
-        p.closest('.lp-card').classList.toggle('is-picked', on);
-      });
-      var id = btn.getAttribute('data-for');
-      sheets.forEach(function (s) { s.classList.toggle('is-off', s.id !== id); });
+    // The party along the bottom (what used to be the library, IMG-04).  Picking a portrait brings its sheet and its art forward and fades the others (a class change, so a quick second click retargets it).
+    var sheets = $$('[data-sheet]', root), figs = $$('.lp-fig', root), toks = $$('.lp-pm', root), navs = $$('.lp-nav', root), joins = $$('.lp-join', root);
+    function pickTok(btn, focus) {
+      var id = btn.getAttribute('data-for'), who = id.replace('lp-sheet-', '');
+      toks.forEach(function (t) { var on = t === btn; t.setAttribute('aria-checked', on ? 'true' : 'false'); t.tabIndex = on ? 0 : -1; });
+      sheets.forEach(function (sh) { sh.classList.toggle('is-off', sh.id !== id); });
+      figs.forEach(function (f) { f.classList.toggle('is-off', f.getAttribute('data-for') !== id); });
+      tabs.forEach(function (t) { t.setAttribute('aria-controls', 'lp-pane-' + who + '-' + t.getAttribute('data-tab')); });   // the tabs are shared, so they point at the open sheet's panels
       if (focus) btn.focus();
     }
-    picks.forEach(function (p) { p.addEventListener('click', function () { pick(p); }); });
-    roving(picks, pick, shown);
-
-    function setFilter(chip, focus) {
-      filter = chip.getAttribute('data-filter');
-      chips.forEach(function (c) { var on = c === chip; c.setAttribute('aria-checked', on ? 'true' : 'false'); c.tabIndex = on ? 0 : -1; });
-      cards.forEach(function (c) {
-        var hide = filter !== 'all' && c.getAttribute('data-kind') !== filter;
-        var was = c.hidden;
-        c.hidden = hide;
-        c.classList.remove('is-showing');
-        if (was && !hide) { void c.offsetWidth; c.classList.add('is-showing'); }
-      });
-      var list = shown();
-      if (countEl) countEl.textContent = String(list.length);
-      var current = picks.filter(function (p) { return p.getAttribute('aria-checked') === 'true'; })[0];
-      if (list.length && (!current || current.closest('.lp-card').hidden)) pick(list[0]);
-      if (focus) chip.focus();
-    }
-    chips.forEach(function (c) { c.addEventListener('click', function () { setFilter(c); }); });
-    roving(chips, setFilter);
-
-    function tally() {
-      var n = adds.filter(function (a) { return a.getAttribute('aria-pressed') === 'true'; }).length;
-      if (noteEl) noteEl.textContent = n + ' of ' + adds.length + (n === 1 ? ' is' : ' are') + ' in The Ashen Road';
-    }
-    adds.forEach(function (a) {
-      a.addEventListener('click', function () {
-        var on = a.getAttribute('aria-pressed') !== 'true';
-        a.setAttribute('aria-pressed', on ? 'true' : 'false');
-        a.setAttribute('aria-label', on ? a.getAttribute('data-name') + ' is in The Ashen Road' : 'Add ' + a.getAttribute('data-name') + ' to The Ashen Road');
-        tally();
+    toks.forEach(function (t) { t.addEventListener('click', function () { pickTok(t); }); });
+    roving(toks, pickTok);
+    navs.forEach(function (n) {
+      n.addEventListener('click', function () {
+        var here = toks.filter(function (t) { return t.getAttribute('aria-checked') === 'true'; })[0];
+        var dir = parseInt(n.getAttribute('data-step'), 10) || 1;
+        pickTok(toks[(toks.indexOf(here) + dir + toks.length) % toks.length]);
       });
     });
-    tally();
+    joins.forEach(function (j) {
+      j.addEventListener('click', function () {
+        var on = j.getAttribute('aria-pressed') !== 'true', name = j.getAttribute('data-name');
+        j.setAttribute('aria-pressed', on ? 'true' : 'false');
+        j.setAttribute('aria-label', on ? name + ' is in The Ashen Road' : 'Add ' + name + ' to The Ashen Road');
+        $$('.lp-join-text', j)[0].textContent = on ? 'In campaign' : 'Add to campaign';
+        var sheet = j.closest('[data-sheet]');
+        var tok = toks.filter(function (t) { return t.getAttribute('data-for') === sheet.id; })[0];
+        if (tok) tok.closest('.lp-pm-item').setAttribute('data-in', on ? 'true' : 'false');      // the green tick on their portrait
+      });
+    });
+
+    tilt(root);
   };
 
-  // -- 03: the battle tracker.  Pick who you are acting on, then Damage or Heal (the bar and the number move, a rust trail shows what was lost, a number rises off the row);
+  // -- 03: the battle tracker (DL-194: floating pieces, no turn track any more; the brass turn row is the marker).  Pick who you are acting on, then Damage or Heal (the bar and the number move, a rust trail shows what was lost, a number rises off the row);
   //    toggle conditions; Next turn moves the brass marker down the order and the track above it, and starts a new round when it wraps.  An NPC at 0 is down; a player at 0
   //    makes a death save at the start of their turn (three passes: stable, three fails: gone), takes a fail from damage, and is back up with any healing.  Everything is said in the log. --
   pieces.battle = function (root) {
     var rows = $$('.lp-who', root);
     var picks = $$('.lp-who-pick', root);
-    var segs = $$('.lp-track li', root);
+    var segs = $$('.lp-medal-ring path', root);                           // the ring around the round number: one arc a combatant, lit up to whose turn it is
     var roundEl = $$('[data-round]', root)[0];
     var elapsedEl = $$('[data-elapsed]', root)[0];
     var targetEl = $$('[data-target]', root)[0];
-    var statsEl = $$('[data-target-stats]', root)[0];
+    var hpEl = $$('[data-target-hp]', root)[0], acEl = $$('[data-target-ac]', root)[0];
     var targetImg = $$('[data-target-img]', root)[0];
     var logEl = $$('[data-log]', root)[0];
     var logText = $$('[data-log-text]', root)[0];
@@ -340,7 +471,8 @@
     function drawControls() {
       var h = hero[sel];
       if (targetEl) targetEl.textContent = h.name;
-      if (statsEl) statsEl.textContent = h.hp + ' of ' + h.max + ' hit points \u00b7 AC ' + h.ac;
+      if (hpEl) hpEl.textContent = h.hp + ' of ' + h.max;
+      if (acEl) acEl.textContent = h.ac;
       var img = $$('img', picks[sel])[0];
       if (targetImg && img) targetImg.src = img.getAttribute('src');
       condBtns.forEach(function (b) { b.setAttribute('aria-pressed', h.conds[b.getAttribute('data-cond')] ? 'true' : 'false'); });
@@ -476,12 +608,14 @@
     hero.forEach(function (h, i) { draw(i, true); });
     drawControls();
     drawTrack();
+
+    tilt(root);
   };
 
   // -- 04: the map.  The tutorial's map and grid (22 by 11 squares of 5 ft).  Move: drag a token (it follows the pointer and eases onto its square on release; the arrow keys move it one square);
   //    a click on a token opens a small menu: show its 30 ft range, hide it from players, lock it in place.  Measure: drag for a straight line read in squares and feet, to one decimal place, as the
   //    editor does.  Shape: pick one of four (rectangle, circle, cone, free draw) and a colour (the editor's eight) and draw it; the box shapes and the cone's point sit on the corners of the squares,
-  //    and each says how big it is in squares and feet.  Reveal and Cover: paint the fog away or back.  The DM sees through the fog; in a player's view whatever is in it (or hidden) disappears.  The fog is a small canvas
+  //    and each says how big it is in squares and feet.  With the Move tool a click on a shape selects it (a dashed box and a Delete button; Delete or Backspace works too).  Reveal and Cover: paint the fog away or back.  The DM sees through the fog; in a player's view whatever is in it (or hidden) disappears.  The fog is a small canvas
   //    (16px a square) in the editor's own colour. --
   pieces.map = function (root) {
     var CW = 22, CH = 11, FEET = 5, PX = 16, SPEED = 6;
@@ -494,12 +628,12 @@
     var menu = $$('.lp-menu', root)[0], menuTitle = $$('[data-menu-title]', root)[0], menuItems = $$('.lp-menu-item', root);
     var hint = $$('[data-hint]', root)[0];
     var readout = $$('[data-readout-text]', root)[0];
-    var shapes = $$('.lp-shapes', root)[0], colors = $$('.lp-colors', root)[0], swatches = $$('.lp-sw', root), kinds = $$('.lp-kind', root);
+    var shapes = $$('.lp-shapes', root)[0], selBox = $$('.lp-sel', root)[0], delBtn = $$('.lp-del', root)[0], colors = $$('.lp-colors', root)[0], swatches = $$('.lp-sw', root), kinds = $$('.lp-shape-kind', root);
     var tools = $$('.lp-tool[data-tool]', root);
     var shapeBtn = tools.filter(function (t) { return t.getAttribute('data-tool') === 'shape'; })[0];
     var viewBtn = $$('[data-view-toggle]', root)[0];
     var tokens = $$('.lp-tok', root).map(function (el) { return { el: el, name: el.getAttribute('data-name'), x: parseFloat(el.getAttribute('data-x')), y: parseFloat(el.getAttribute('data-y')), hidden: false, locked: false }; });
-    var tool = 'move', drag = null, frame = 0, suppress = false, menuTok = null, rangeTok = null, shapeColor = '#c9a24b', kind = 'rect', made = [];
+    var tool = 'move', drag = null, frame = 0, suppress = false, menuTok = null, rangeTok = null, shapeColor = '#c9a24b', kind = 'rect', made = [], sel = null;
     var idle = { move: 'Pick Measure, then drag across the map.', measure: 'Drag across the map to measure.',  reveal: 'Drag over the fog to reveal what is under it.', cover: 'Drag to cover the map with fog again.' };
 
     var draws = { rect: 'Rectangle: drag across the map to draw one.', circle: 'Circle: drag out from where it starts to set its size.', cone: 'Cone: press at its point and drag out for its reach and direction.', free: 'Free draw: drag across the map.' };
@@ -594,6 +728,7 @@
     function openMenu(t, byKey) {
       if (!menu) return;
       quiet();
+      deselect();
       menuTok = t;
       if (menuTitle) menuTitle.textContent = t.name;
       menuItems.forEach(function (it) {
@@ -683,6 +818,7 @@
       root.setAttribute('data-tool', name);
       tools.forEach(function (t) { var on = t.getAttribute('data-tool') === name; t.setAttribute('aria-checked', on ? 'true' : 'false'); t.tabIndex = on ? 0 : -1; if (on && focus) t.focus(); });
       if (name !== 'measure') hideMeasure();
+      if (name !== 'move') deselect();
       if (brush && name !== 'reveal' && name !== 'cover') brush.hidden = true;
       closeMenu();
       if (name === 'shape') openColors(); else closeColors();
@@ -703,6 +839,7 @@
       root.setAttribute('data-view', on ? 'player' : 'dm');
       closeMenu();
       closeColors();
+      deselect();
       say(on ? 'A player\u2019s view: what is in the fog, or hidden, disappears.' : 'The DM\u2019s view: you see through the fog.');
       quiet();
     });
@@ -810,6 +947,48 @@
         later();
       }
     });
+    // ---- selecting a shape (Move tool): a dashed box and a Delete button; Delete or Backspace works too, as in the editor ----
+    function deselect() {
+      sel = null;
+      if (selBox) selBox.classList.remove('is-on');
+      if (delBtn) delBtn.hidden = true;
+    }
+    function select(node) {
+      if (!node || !selBox || !delBtn) return;
+      sel = node;
+      closeMenu();
+      var b = node.getBBox(), pad = 0.12;
+      selBox.setAttribute('x', b.x - pad); selBox.setAttribute('y', b.y - pad); selBox.setAttribute('width', b.width + pad * 2); selBox.setAttribute('height', b.height + pad * 2);
+      selBox.classList.add('is-on');
+      delBtn.hidden = false;
+      var below = b.y < 1.6;
+      delBtn.classList.toggle('is-below', below);
+      at(delBtn, { x: clamp(b.x + b.width + pad, 3, CW), y: below ? b.y + b.height + pad : b.y - pad });
+    }
+    function removeShape(node) {
+      if (!node) return;
+      var i = made.indexOf(node);
+      if (i >= 0) made.splice(i, 1);
+      if (node === sel) deselect();
+      if (node.parentNode) node.parentNode.removeChild(node);
+    }
+    if (shapes) shapes.addEventListener('click', function (e) {
+      if (tool !== 'move' || !e.target.closest) return;
+      var node = e.target.closest('[data-shape]');
+      if (node) { quiet(); select(node); try { node.focus({ preventScroll: true }); } catch (err) { /* not focusable here */ } }
+    });
+    if (delBtn) delBtn.addEventListener('click', function () {
+      var node = sel;
+      if (!node) return;
+      var what = node.getAttribute('data-shape');
+      removeShape(node);
+      say({ rect: 'Rectangle', circle: 'Circle', cone: 'Cone', free: 'Free draw' }[what] + ' deleted.');
+      if (tools[0]) tools[0].focus();
+    });
+    stage.addEventListener('pointerdown', function (e) {                // a press on bare map lets go of the selection
+      if (sel && tool === 'move' && e.target.closest && !e.target.closest('[data-shape], .lp-del')) deselect();
+    });
+
     // ---- shapes: the editor's four, drawn the way it draws them (a box from corner to corner, an oval in a box, a 60 degree wedge from its point, a freehand line) ----
     function ns(tag) { return document.createElementNS('http://www.w3.org/2000/svg', tag); }
     function corner(p) { return { x: Math.round(p.x), y: Math.round(p.y) }; }        // the nearest corner of the squares
@@ -820,8 +999,11 @@
       el.setAttribute('class', 'lp-s lp-s--' + k + ' is-new');
       el.setAttribute('stroke', shapeColor);
       el.setAttribute('fill', k === 'free' ? 'none' : shapeColor);
-      shapes.appendChild(el);
-      var d = { kind: 'shape', shape: k, id: id, el: el, s: k === 'free' ? p : (k === 'cone' ? corner(p) : corner(p)), pts: [p], w: 0, h: 0, side: 0, reach: 1 };
+      var root_ = el, hit = null;
+      if (k === 'free') { root_ = ns('g'); hit = ns('polyline'); hit.setAttribute('class', 'lp-hit'); root_.appendChild(hit); root_.appendChild(el); }
+      root_.setAttribute('data-shape', k);
+      shapes.appendChild(root_);
+      var d = { kind: 'shape', shape: k, id: id, el: el, root: root_, hit: hit, s: k === 'free' ? p : (k === 'cone' ? corner(p) : corner(p)), pts: [p], w: 0, h: 0, side: 0, reach: 1 };
       growShape(d, p);
       return d;
     }
@@ -844,7 +1026,9 @@
       } else {
         var last = d.pts[d.pts.length - 1];
         if ((p.x - last.x) * (p.x - last.x) + (p.y - last.y) * (p.y - last.y) > 0.0036) d.pts.push(p);
-        el.setAttribute('points', d.pts.map(function (q2) { return n3(q2.x) + ',' + n3(q2.y); }).join(' '));
+        var pts = d.pts.map(function (q2) { return n3(q2.x) + ',' + n3(q2.y); }).join(' ');
+        el.setAttribute('points', pts);
+        if (d.hit) d.hit.setAttribute('points', pts);
       }
     }
     function finishShape(d) {                                  // a bare click still makes something: a square, a one-square circle, a dot
@@ -858,13 +1042,20 @@
       } else if (d.shape === 'cone') {
         msg = 'Cone: ' + squares(d.reach) + ' long \u00b7 ' + (d.reach * FEET) + ' ft, 60\u00b0 wide.';
       } else {
-        if (d.pts.length < 2) d.el.setAttribute('points', n3(d.pts[0].x) + ',' + n3(d.pts[0].y) + ' ' + n3(d.pts[0].x + 0.001) + ',' + n3(d.pts[0].y));
+        if (d.pts.length < 2) {
+          var dot = n3(d.pts[0].x) + ',' + n3(d.pts[0].y) + ' ' + n3(d.pts[0].x + 0.001) + ',' + n3(d.pts[0].y);
+          d.el.setAttribute('points', dot); if (d.hit) d.hit.setAttribute('points', dot);
+        }
         msg = 'Free draw: done.';
       }
       d.el.setAttribute('class', 'lp-s lp-s--' + d.shape);
-      made.push(d.el);
-      if (made.length > 10) { var old = made.shift(); if (old.parentNode) old.parentNode.removeChild(old); }
-      say(msg);
+      var what = { rect: 'Rectangle', circle: 'Circle', cone: 'Cone', free: 'Free draw' }[d.shape];
+      d.root.setAttribute('role', 'button'); d.root.setAttribute('tabindex', '0');
+      d.root.setAttribute('aria-label', what + '. Press Delete to remove it.');
+      d.root.addEventListener('focus', function () { select(d.root); });
+      made.push(d.root);
+      if (made.length > 10) { var old = made.shift(); if (old === sel) deselect(); if (old.parentNode) old.parentNode.removeChild(old); }
+      say(msg + ' Use Move to select it.');
     }
     function lift(e) {
       if (!drag || drag.kind === 'token' || drag.id !== e.pointerId) return;
@@ -878,14 +1069,16 @@
     stage.addEventListener('pointercancel', lift);
     stage.addEventListener('pointerleave', function () { if (brush && !drag) brush.hidden = true; });
     root.addEventListener('keydown', function (e) {
-      if ((e.key === 'Delete' || e.key === 'Backspace') && tool === 'shape' && made.length) {
+      if ((e.key === 'Delete' || e.key === 'Backspace') && (sel || (tool === 'shape' && made.length))) {
         e.preventDefault();
-        var last = made.pop();
-        if (last.parentNode) last.parentNode.removeChild(last);
-        say('The last shape is gone.');
+        var gone = sel || made[made.length - 1], kindName = { rect: 'Rectangle', circle: 'Circle', cone: 'Cone', free: 'Free draw' }[gone.getAttribute('data-shape')];
+        removeShape(gone);
+        say(kindName + ' deleted.');
+        if (tool === 'move' && tools[0]) tools[0].focus();
         return;
       }
       if (e.key !== 'Escape') return;
+      if (sel) { deselect(); say(idle[tool]); return; }
       if (menu && !menu.hidden) { closeMenu(true); return; }
       if (colors && !colors.hidden) { closeColors(); if (shapeBtn) shapeBtn.focus(); return; }
       hideMeasure(); say(idle[tool]);
@@ -893,6 +1086,8 @@
 
     paintFog();
     refresh();
+
+    tilt(root);
   };
 
   $$('[data-lp]').forEach(function (root) {
