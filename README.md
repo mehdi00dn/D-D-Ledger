@@ -781,3 +781,7 @@ Every account has its own copy of the DM's Tutorial campaign in its campaign lis
 ## DL-198: drawn wordmark
 
 The site header and the app sidebar show `static/logo/wordmark.png` (600x158) beside the acorn instead of typed text. The sidebar paints it as a CSS mask so it follows the theme. The footer still uses typed text.
+
+## DL-200: updating the Tutorial campaign
+
+Replace `tutorial/tutorial-campaign.zip` and raise `TUTORIAL_VERSION` in `app.py`. An existing copy is refreshed in place the next time its owner opens the campaign list: banner, portraits, first character sheet, battle map, fog, token places, and spells for a character with none. Added characters, tokens and dice rolls stay; a deleted copy stays deleted. Migration: `0061_tutorial_version.sql`.

@@ -2041,6 +2041,7 @@ CAMPAIGN_IMPORT_NOTES = {                      # ?import_error=<code> on the cam
 @app.route('/campaigns')
 def campaigns_list():
     give_tutorial_campaign(session['user_id'])         # DL-184: once per account, before the list is read
+    refresh_tutorial_campaign(session['user_id'])      # DL-200: an older copy is brought up to date
     db = get_db()
     campaigns = db.execute('''
         SELECT c.*, cm.role AS my_role, cm.status AS my_status,
@@ -7101,6 +7102,7 @@ def campaign_import():
 # the dice rolls and the battle log are not part of an export and start empty.  users.tutorial_campaign_at records that the account
 # has had its copy, so deleting it does not bring it back.  OAKEN_TUTORIAL_CAMPAIGN=0 turns the whole thing off.
 TUTORIAL_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tutorial', 'tutorial-campaign.zip')
+TUTORIAL_VERSION = 2                                # raise it when the file changes and existing copies should be refreshed
 TUTORIAL_RETRY_SECONDS = 300                        # after a failed copy, this process leaves that account alone for a while
 _tutorial_cache = {}                                # 'data' (the file) and 'decoded' (its images), read once per process
 _tutorial_retry = {}                                # {user id: time.monotonic() before which no new attempt is made}
@@ -7155,12 +7157,135 @@ def give_tutorial_campaign(user_id):
                           (user_id,)).rowcount:
             db.rollback()
             return None
+        db.execute('UPDATE users SET tutorial_version = ? WHERE id = ?', (TUTORIAL_VERSION, user_id))
         return _import_campaign(db, zf, clean, owner_id=user_id, enforce_quota=False, decoded=decoded)
     except Exception:                                   # noqa: BLE001 - see the docstring
         db.rollback()
         _tutorial_retry[user_id] = time.monotonic() + TUTORIAL_RETRY_SECONDS
         app.logger.exception('could not give account %s the tutorial campaign', user_id)
         return None
+
+
+def refresh_tutorial_campaign(user_id):
+    """DL-200: bring this account's existing Tutorial copy up to TUTORIAL_VERSION, in place: banner, portraits, first character sheet,
+    battle map with its fog and token places, and spells for a character that has none.  Whatever the person added stays.  The copy is
+    the campaign they own that was made at the moment they were given it.  Never raises; returns True when a copy was changed."""
+    if os.environ.get('OAKEN_TUTORIAL_CAMPAIGN', '1') == '0' or time.monotonic() < _tutorial_retry.get(user_id, 0):
+        return False
+    db = get_db()
+    pending = []
+    try:
+        try:
+            row = db.execute('SELECT tutorial_campaign_at, tutorial_version FROM users WHERE id = ?', (user_id,)).fetchone()
+        except pgerr.UndefinedColumn:                   # code deployed before migration 0061 was applied
+            db.rollback()
+            app.logger.error('users.tutorial_version is missing: apply migration 0061_tutorial_version.sql')
+            return False
+        if row is None or row['tutorial_campaign_at'] is None or row['tutorial_version'] >= TUTORIAL_VERSION:
+            return False
+        source = _tutorial_source()
+        if source is None:
+            _tutorial_retry[user_id] = time.monotonic() + TUTORIAL_RETRY_SECONDS
+            return False
+        _, clean, decoded = source
+        if not db.execute('UPDATE users SET tutorial_version = ? WHERE id = ? AND tutorial_version < ?',
+                          (TUTORIAL_VERSION, user_id, TUTORIAL_VERSION)).rowcount:
+            db.rollback()
+            return False
+        found = db.execute("SELECT c.id FROM campaigns c JOIN campaign_members m ON m.campaign_id = c.id "
+                           "JOIN users u ON u.id = m.user_id WHERE u.id = ? AND m.role = 'owner' "
+                           "AND c.created_at BETWEEN u.tutorial_campaign_at - INTERVAL '2 seconds' "
+                           "AND u.tutorial_campaign_at + INTERVAL '2 seconds' ORDER BY c.id LIMIT 1", (user_id,)).fetchone()
+        if found is None:                               # they deleted it: it stays deleted
+            db.commit()
+            return False
+        campaign_id = found['id']
+
+        def keep(name, folder):
+            processed = decoded.get(name) if name else None
+            if processed is None:
+                return None
+            key = f"{folder}/{uuid.uuid4().hex}.{processed.ext}"
+            pending.append((key, processed))
+            return key
+
+        banner = keep(clean['campaign']['avatar_file'], 'avatars')
+        if banner:
+            db.execute('UPDATE campaigns SET avatar_path = ? WHERE id = ?', (banner, campaign_id))
+        for f in clean['factions']:
+            picture = keep(f['avatar_file'], 'avatars')
+            if picture:
+                db.execute('UPDATE groups SET avatar_path = ? WHERE campaign_id = ? AND name = ?', (picture, campaign_id, f['name']))
+
+        char_ids = {}
+        for ch in clean['characters']:
+            mine = db.execute('SELECT id FROM characters WHERE campaign_id = ? AND name = ? ORDER BY id LIMIT 1',
+                              (campaign_id, ch['name'])).fetchone()
+            if mine is None:
+                continue
+            char_id = char_ids[ch['ref']] = mine['id']
+            picture = keep(ch['avatar_file'], 'avatars')
+            if picture:
+                db.execute('UPDATE characters SET avatar_path = ? WHERE id = ?', (picture, char_id))
+            sheet = keep(ch['sheet_files'][0], 'sheets') if ch['sheet_files'] else None
+            if sheet:
+                first = db.execute('SELECT id FROM character_sheets WHERE character_id = ? ORDER BY sort_order, id LIMIT 1',
+                                   (char_id,)).fetchone()
+                if first:
+                    db.execute('UPDATE character_sheets SET image_path = ? WHERE id = ?', (sheet, first['id']))
+                else:
+                    db.execute('INSERT INTO character_sheets (character_id, image_path, sort_order) VALUES (?, ?, 0)', (char_id, sheet))
+            has_magic = db.execute('SELECT 1 FROM character_spells WHERE character_id = ? UNION ALL '
+                                   'SELECT 1 FROM character_spell_slots WHERE character_id = ?', (char_id, char_id)).fetchone()
+            if not has_magic:
+                _save_magic(db, char_id, ch.get('slots'), ch.get('spells'))
+
+        for m in clean['maps']:
+            mine = db.execute('SELECT id FROM maps WHERE campaign_id = ? AND name = ? ORDER BY id LIMIT 1',
+                              (campaign_id, m['name'])).fetchone()
+            processed = decoded.get(m['image_file']) if m['image_file'] else None
+            if mine is None or processed is None:
+                continue
+            width, height = processed.width, processed.height
+            k = width / m['image_width'] if m['image_width'] else 1.0
+            fogged = campaign_transfer.fog_for(m['fog'], width, height)
+            db.execute('UPDATE maps SET image_path = ?, image_width = ?, image_height = ?, grid_size = ?, grid_offset_x = ?, '
+                       'grid_offset_y = ?, snap_to_grid = ?, fog_mask = ?, fog_cols = ?, fog_rows = ?, '
+                       'fog_version = COALESCE(fog_version, 0) + 1 WHERE id = ?',
+                       (keep(m['image_file'], 'maps'), width, height, m['grid_size'], m['grid_offset_x'], m['grid_offset_y'],
+                        m['snap_to_grid'], fogged[0] if fogged else None, fogged[1] if fogged else 0, fogged[2] if fogged else 0,
+                        mine['id']))
+            placed = {}                                 # character id -> that character's tokens already on this map, oldest first
+            for p in db.execute('SELECT id, character_id FROM map_pins WHERE map_id = ? AND character_id IS NOT NULL ORDER BY id',
+                                (mine['id'],)).fetchall():
+                placed.setdefault(p['character_id'], []).append(p['id'])
+            for pin in m['pins']:
+                holder = char_ids.get(pin['character_ref']) if pin['pin_type'] == 'character' else None
+                if holder is None:
+                    continue
+                if placed.get(holder):
+                    db.execute('UPDATE map_pins SET x = ?, y = ? WHERE id = ?', (pin['x'] * k, pin['y'] * k, placed[holder].pop(0)))
+                else:
+                    db.execute('INSERT INTO map_pins (map_id, pin_type, x, y, scale, rotation, locked, character_id, dm_only) '
+                               "VALUES (?, 'character', ?, ?, ?, ?, ?, ?, ?)",
+                               (mine['id'], pin['x'] * k, pin['y'] * k, pin['scale'], pin['rotation'], pin['locked'], holder, pin['dm_only']))
+
+        st = get_storage()                              # upload before the commit, so a failure changes nothing
+        with ThreadPoolExecutor(6) as pool:
+            list(pool.map(lambda item: st.put(UPLOADS, item[0], item[1].data, item[1].content_type), pending))
+        for key, processed in pending:
+            quotas.record(db, key, user_id, campaign_id, key.split('/')[0], len(processed.data))
+        db.commit()                                     # the old pictures are left in storage: a copy made elsewhere may still use them
+        return True
+    except Exception:                                   # noqa: BLE001 - the page asked for must still open
+        db.rollback()
+        _tutorial_retry[user_id] = time.monotonic() + TUTORIAL_RETRY_SECONDS
+        app.logger.exception('could not refresh the tutorial campaign of account %s', user_id)
+        try:
+            get_storage().delete_many(UPLOADS, [key for key, _ in pending])
+        except StorageError:
+            pass
+        return False
 
 
 # ---------------- MAPS ----------------

@@ -126,3 +126,35 @@ def test_two_visits_at_once_make_one_copy(user, appmod):
     for t in threads: t.start()
     for t in threads: t.join(60)
     assert out == [200, 200, 200] and len(mine(user)) == 1
+
+
+def change(sql, *params):
+    import database
+    db = database.get_db()
+    db.execute(sql, params)
+    db.commit()
+    db.close()
+
+
+def test_an_older_copy_is_refreshed_in_place_and_keeps_what_was_added(user, appmod):
+    user.get('/campaigns')
+    cid = mine(user)[0]['id']
+    thalric = q("SELECT id, avatar_path FROM characters WHERE campaign_id = ? AND name = 'Thalric Stonefist'", cid)[0]
+    banner = q('SELECT avatar_path FROM campaigns WHERE id = ?', cid)[0]['avatar_path']
+    change("UPDATE users SET tutorial_version = 1 WHERE username = ?", user.name)
+    change('DELETE FROM character_spells WHERE character_id = ?', thalric['id'])
+    change('DELETE FROM character_spell_slots WHERE character_id = ?', thalric['id'])
+    change("INSERT INTO characters (name, campaign_id) VALUES ('Added by me', ?)", cid)
+    pins = len(q('SELECT p.id FROM map_pins p JOIN maps m ON m.id = p.map_id WHERE m.campaign_id = ?', cid))
+
+    assert user.get('/campaigns').status_code == 200
+
+    assert [r['id'] for r in mine(user)] == [cid]
+    assert q('SELECT avatar_path FROM campaigns WHERE id = ?', cid)[0]['avatar_path'] != banner
+    assert q('SELECT avatar_path FROM characters WHERE id = ?', thalric['id'])[0]['avatar_path'] != thalric['avatar_path']
+    assert q('SELECT name FROM character_spells WHERE character_id = ?', thalric['id'])
+    assert q("SELECT 1 FROM characters WHERE campaign_id = ? AND name = 'Added by me'", cid)
+    assert len(q('SELECT p.id FROM map_pins p JOIN maps m ON m.id = p.map_id WHERE m.campaign_id = ?', cid)) == pins
+    after = q('SELECT avatar_path FROM campaigns WHERE id = ?', cid)[0]['avatar_path']
+    user.get('/campaigns')                                                  # only once
+    assert q('SELECT avatar_path FROM campaigns WHERE id = ?', cid)[0]['avatar_path'] == after
