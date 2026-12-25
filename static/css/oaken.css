@@ -315,3 +315,8 @@ b, strong { font-weight: 600; }
 th { font-weight: 500; }
 button, input, select, textarea { font-family: inherit; }
 
+/* ---------- Sample text in text boxes (DL-202) ---------- */
+/* One light grey for every example shown in an empty box, on paper and on dark fields alike.  !important because several forms colour their own. */
+:root { --oak-sample-ink: #a8a49b; }
+input::placeholder, textarea::placeholder { color: var(--oak-sample-ink) !important; opacity: 1 !important; }
+.note-editor[data-placeholder]:empty::before { color: var(--oak-sample-ink) !important; }
