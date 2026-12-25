@@ -196,7 +196,10 @@ summary:focus-visible, [role="button"][tabindex]:focus-visible {
   transition: opacity var(--dur) ease, max-width 0.32s cubic-bezier(0.4, 0, 0.2, 1);
 }
 :root[data-sidebar="collapsed"] .brand-text { opacity: 0; max-width: 0; }
-.brand-title { font-family: var(--font-display); font-size: var(--fs-xl); font-weight: 500; color: var(--parchment); }
+/* DL-198: the drawn wordmark.  A mask, so it takes the theme's text colour (cream on the dark sidebar, ink on the light one).  600x158 art;
+   the K's tail hangs under the capitals, so it is nudged down until the capitals centre on the acorn. */
+.brand-title { display: block; inline-size: 68px; aspect-ratio: 600 / 158; background: var(--parchment); translate: 0 8.2%;
+  -webkit-mask: url("../logo/wordmark.png") center / contain no-repeat; mask: url("../logo/wordmark.png") center / contain no-repeat; }
 .brand-subtitle { font-family: var(--font-mono); font-size: var(--fs-2xs); letter-spacing: 0.22em; color: var(--brass-ink); text-transform: uppercase; }
 
 /* Toggle button: its own control (not the logo), which is why it sits in
@@ -4021,8 +4024,9 @@ body.page-leaving .content {
 /* ---- desktop sidebar: calmer, tighter ---- */
 .sidebar { padding: 22px 14px; }
 :root[data-sidebar="collapsed"] .sidebar { padding: 22px 10px; }
-.sidebar-brand { padding: 0 6px 18px; gap: 10px; }
-.brand-title { font-size: var(--fs-xl); letter-spacing: -0.01em; }
+.sidebar-brand { padding: 0 0 18px 6px; gap: 5px; }   /* DL-198: the collapse button ends on the same edge as the campaign card and the tabs */
+:root[data-sidebar="collapsed"] .sidebar-brand { padding-inline: 0; }
+
 .nav-tab { padding: 8px 12px; gap: 10px; font-size: var(--fs-base); border-radius: var(--ctl-r); }
 :root[data-sidebar="collapsed"] .nav-tab { padding: 9px 0; }
 .nav-tab svg { width: 16px; height: 16px; }

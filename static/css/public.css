@@ -78,6 +78,9 @@ body.pub > .pub-stage { flex: 1 0 auto; }
 .pub-brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; color: var(--pub-text); }
 .pub-brand-mark { display: block; inline-size: 34px; block-size: 34px; }
 .pub-brand-word { font-family: var(--pub-font-display); font-size: var(--fs-3xl); font-weight: 500; letter-spacing: -0.01em; }
+/* DL-198: the header's drawn wordmark.  The capitals, not the K's tail, centre on the acorn; the smaller gap allows for the acorn's own margin. */
+.pub-header .pub-brand { gap: 5px; }
+.pub-brand-logo { display: block; inline-size: 76px; block-size: 20px; translate: 0 8.2%; }
 .pub-menu { display: flex; align-items: center; justify-content: space-between; flex: 1; gap: 24px; }
 .pub-menu-inner { display: contents; }
 .pub-links, .pub-foot-col ul { margin: 0; padding: 0; list-style: none; }

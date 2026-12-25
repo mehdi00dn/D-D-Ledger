@@ -777,3 +777,7 @@ Every account has its own copy of the DM's Tutorial campaign in its campaign lis
 - **Storage cost.** Each account stores its own pictures: about 2.3 MB per account (13 images), so 100 accounts use about 230 MB of Supabase storage. Sharing one set of files between accounts would save that, but the app deletes a campaign's files when the campaign goes, so every copy owns its files on purpose.
 - **Switch.** `OAKEN_TUTORIAL_CAMPAIGN=0` turns the whole thing off (the test suite sets it so tests that count campaigns are unaffected; `tests/test_tutorial_campaign.py` switches it on for itself).
 - **Tests.** `tests/test_tutorial_campaign.py`: owner and DM, what the copy holds, no logs and fresh dates, once and not again after deleting, separate files per account, over the storage limit, no use of the creation allowance, the switch, a missing file, a failed copy retried later, and three visits at once making one copy.
+
+## DL-198: drawn wordmark
+
+The site header and the app sidebar show `static/logo/wordmark.png` (600x158) beside the acorn instead of typed text. The sidebar paints it as a CSS mask so it follows the theme. The footer still uses typed text.
