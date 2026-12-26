@@ -316,7 +316,12 @@ th { font-weight: 500; }
 button, input, select, textarea { font-family: inherit; }
 
 /* ---------- Sample text in text boxes (DL-202) ---------- */
-/* One light grey for every example shown in an empty box, on paper and on dark fields alike.  !important because several forms colour their own. */
-:root { --oak-sample-ink: #a8a49b; }
+/* Light grey on dark fields; on paper and in the light theme that grey is unreadable (1.4:1), so those use a faded ink (4.5:1).  !important because several forms colour their own. */
+:root,
+[data-theme="dark"],
+.o-ondark { --oak-sample-ink: #a8a49b; }
+[data-theme="light"],
+.o-paper,
+[data-theme="light"] .guide-card-paper.o-ondark { --oak-sample-ink: rgba(51, 45, 37, 0.78); }
 input::placeholder, textarea::placeholder { color: var(--oak-sample-ink) !important; opacity: 1 !important; }
 .note-editor[data-placeholder]:empty::before { color: var(--oak-sample-ink) !important; }
