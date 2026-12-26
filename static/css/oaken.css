@@ -319,7 +319,7 @@ button, input, select, textarea { font-family: inherit; }
 /* Light grey on dark fields; on paper and in the light theme that grey is unreadable (1.4:1), so those use a faded ink (4.5:1).  !important because several forms colour their own. */
 :root,
 [data-theme="dark"],
-.o-ondark { --oak-sample-ink: #a8a49b; }
+.o-ondark { --oak-sample-ink: #bdb9ae; }
 [data-theme="light"],
 .o-paper,
 [data-theme="light"] .guide-card-paper.o-ondark { --oak-sample-ink: rgba(51, 45, 37, 0.78); }
