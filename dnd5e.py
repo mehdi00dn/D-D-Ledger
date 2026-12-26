@@ -205,7 +205,8 @@ def clean_spell(name, level, damage, damage_type, note):
 
 
 def clean_spells(rows):
-    """A list of (name, level, damage, type, note) or dicts -> at most MAX_SPELLS cleaned spells, nameless ones dropped."""
+    """A list of (name, level, damage, type, note) or dicts -> at most MAX_SPELLS cleaned spells, nameless ones dropped,
+    cantrips first and then by level (spells of one level keep the order they came in)."""
     out = []
     for r in rows or []:
         if isinstance(r, dict):
@@ -213,7 +214,7 @@ def clean_spells(rows):
         s = clean_spell(*r)
         if s:
             out.append(s)
-    return out[:MAX_SPELLS]
+    return sorted(out[:MAX_SPELLS], key=lambda s: s['spell_level'])
 
 
 _SPELL_DAMAGE_RE = re.compile(r'\b(\d{1,2})\s*d\s*(\d{1,3})(?:\s*\+\s*(\d{1,3}))?\s+([a-z]+)\s+damage\b', re.IGNORECASE)

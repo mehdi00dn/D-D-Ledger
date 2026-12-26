@@ -59,6 +59,8 @@ def test_helpers():
     assert dnd5e.clean_spell('', 1, '', '', '') is None
     assert dnd5e.clean_spell('X', '99', '1d7', '', '')['spell_level'] == 9 and dnd5e.clean_spell('X', 'abc', '1d7', '', '')['damage'] == ''
     assert len(dnd5e.clean_spells([('n', 1, '', '', '')] * 200)) == dnd5e.MAX_SPELLS
+    mixed = [('C', 3, '', '', ''), ('B', 1, '', '', ''), ('A', 0, '', '', ''), ('D', 1, '', '', '')]
+    assert [s['name'] for s in dnd5e.clean_spells(mixed)] == ['A', 'B', 'D', 'C']
     assert dnd5e.spell_damage_from_text('A creature takes 8d6 fire damage on a failed save.') == ('8d6', 'fire')
     assert dnd5e.spell_damage_from_text('deals 2d10 + 5 radiant damage') == ('2d10+5', 'radiant')
     assert dnd5e.spell_damage_from_text('You heal a creature.') == ('', '')
@@ -78,7 +80,7 @@ def test_slots_and_spells_are_saved_and_a_form_without_the_cards_leaves_them_alo
     ch = dm.new_character(cid, name='Mira')
     _save(dm, cid, ch, maxes={1: 4, 2: 3, 3: 2}, spells=[('Fireball', '3', '8d6', 'fire', '150 ft'), ('Fire Bolt', '0', '1D10', 'fire', '')])
     assert _slots(ch) == [(1, 4, 0), (2, 3, 0), (3, 2, 0)]
-    assert _spells(ch) == [('Fireball', 3, '8d6', 'fire', '150 ft'), ('Fire Bolt', 0, '1d10', 'fire', '')]
+    assert _spells(ch) == [('Fire Bolt', 0, '1d10', 'fire', ''), ('Fireball', 3, '8d6', 'fire', '150 ft')]
     _save(dm, cid, ch, slots_present=False, spells_present=False)
     assert len(_slots(ch)) == 3 and len(_spells(ch)) == 2
     _save(dm, cid, ch, maxes={1: 4}, spells=[])                       # the cards shown and emptied do clear them
@@ -249,7 +251,7 @@ def test_export_and_import_carry_slots_and_spells(make_user):
     assert r.status_code == 302
     new = q('SELECT id FROM characters WHERE campaign_id = ? AND name = ?', cid2, 'Mira')[0]['id']
     assert _slots(new) == [(1, 4, 0), (2, 2, 0)]                     # the maximums travel; the copy starts rested
-    assert _spells(new) == [('Fireball', 3, '8d6', 'fire', '150 ft'), ('Shield', 1, '', '', '')]
+    assert _spells(new) == [('Shield', 1, '', '', ''), ('Fireball', 3, '8d6', 'fire', '150 ft')]
 
 
 def test_the_whole_campaign_export_and_import_carry_them_too(make_user):
