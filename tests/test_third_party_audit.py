@@ -62,5 +62,5 @@ def test_pins_and_interface_icons_are_credited_game_icons_not_svg_repo_files():
     icons = pathlib.Path('templates/_icons.html').read_text()
     assert 'svgrepo' not in icons.lower() and 'svg repo' not in icons.lower() and '800px' not in icons and '<?xml' not in icons
     about = pathlib.Path('templates/about.html').read_text()
-    for credit in ('Broadsword', 'Hand', 'Flat paw print', 'Crossed swords', 'Dice twenty faces twenty', 'Delapouite', 'Lorc'):
+    for credit in ('Broadsword', 'Hand', 'Flat paw print', 'Axe sword', 'dice-d20', 'Font Awesome', 'Delapouite', 'Lorc'):
         assert credit in about, credit
