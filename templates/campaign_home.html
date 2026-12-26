@@ -161,12 +161,13 @@
     <p class="home-empty">No session scheduled yet.</p>
     {% endif %}
     {% if can_schedule %}
-    <details class="session-edit"{{ '' if next_session else ' open' }}>
+    <details class="session-edit"{{ ' open' if session_error or not next_session else '' }}>
       <summary class="btn btn-ghost btn-sm">{{ icon('pencil') }} {{ 'Change the date' if next_session else 'Set the date' }}</summary>
-      <form method="POST" action="{{ url_for('campaign_session_set') }}" data-session-form>{{ csrf_field() }}
+      <form method="POST" action="{{ url_for('campaign_session_set') }}" data-session-form novalidate>{{ csrf_field() }}
+        <p class="auth-error" id="session-error" role="alert" data-past="That time has already passed. Pick a later one." data-empty="Pick a date and a time." data-far="Pick a date within the next two years."{{ '' if session_error else ' hidden' }}>{{ session_error or '' }}</p>
         <div class="field">
           <label for="session-local">Date and time</label>
-          <input type="datetime-local" id="session-local" required {% if next_session %}data-initial="{{ next_session.iso }}"{% endif %}>
+          <input type="datetime-local" id="session-local" required aria-describedby="session-error" {% if next_session %}data-initial="{{ next_session.iso }}"{% endif %}>
           <p class="session-zone">In your time zone. Everyone else sees it in theirs.</p>
         </div>
         <input type="hidden" name="starts_at" value="">

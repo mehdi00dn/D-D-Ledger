@@ -54,8 +54,12 @@ def test_members_are_told_once_when_the_time_changes_and_it_is_in_the_activity_f
 
 def test_bad_times_are_refused_and_the_session_can_be_cancelled(make_user):
     dm, pl, cid = _setup(make_user)
-    for bad in ('', 'tomorrow', '2001-01-01T00:00:00Z', _iso(days=900), 'x' * 80):
+    for bad in ('', 'tomorrow', 'x' * 80):
         assert dm.post(f'/campaigns/{cid}/session', data={'starts_at': bad}).status_code == 400
+    for bad, why in (('2001-01-01T00:00:00Z', 'past'), (_iso(days=900), 'far')):     # DL-204: explained on the card, not saved
+        r = dm.post(f'/campaigns/{cid}/session', data={'starts_at': bad})
+        assert r.status_code == 302 and f'session_error={why}' in r.headers['Location']
+        assert 'class="session-when"' not in dm.get(r.headers['Location']).data.decode()
     dm.post(f'/campaigns/{cid}/session', data={'starts_at': _iso()})
     pl.post(f'/campaigns/{cid}/session/rsvp', data={'status': 'yes'})
     assert pl.post(f'/campaigns/{cid}/session', data={'clear': '1'}).status_code == 403

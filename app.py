@@ -5610,7 +5610,8 @@ def campaign_home():
         db.rollback()
         quests = []                                         # code deployed before migration 0038: show no quests rather than fail
     db.close()
-    return render_template('campaign_home.html', quests=quests, next_session=next_session, played=played, bio_html=notes_to_html(g.campaign['description']),
+    session_error = SESSION_DATE_ERRORS.get(request.args.get('session_error'))
+    return render_template('campaign_home.html', session_error=session_error, quests=quests, next_session=next_session, played=played, bio_html=notes_to_html(g.campaign['description']),
                            campaign_notes=notes_to_html(g.campaign['notes'], show_hidden=g.is_dm), members=members, party=party, counts=counts, battle=battle, events=events, rolls=rolls)
 
 
@@ -5623,7 +5624,11 @@ SESSION_NOTE_MAX = 300
 SESSION_STALE_AFTER = timedelta(hours=6)       # a session that started more than this long ago no longer counts as "next"
 
 
-def _parse_session_time(raw):
+SESSION_DATE_ERRORS = {'past': 'That time has already passed. Pick a later one.',
+                       'far': 'Pick a date within the next two years.'}
+
+
+def _parse_session_time(raw, any_range=False):
     """A UTC datetime (naive) from an ISO-8601 string such as 2026-11-07T18:00:00.000Z, or None if it is not one or is
     unreasonable (more than a day ago or more than two years ahead)."""
     raw = (raw or '').strip()
@@ -5636,7 +5641,7 @@ def _parse_session_time(raw):
     if when.tzinfo is not None:
         when = when.astimezone(timezone.utc).replace(tzinfo=None)
     now = datetime.now(timezone.utc).replace(tzinfo=None)
-    if when < now - timedelta(days=1) or when > now + timedelta(days=730):
+    if not any_range and (when < now - timedelta(days=1) or when > now + timedelta(days=730)):
         return None
     return when.replace(microsecond=0)
 
@@ -5676,11 +5681,17 @@ def campaign_session_set():
         db.execute('DELETE FROM session_rsvps WHERE campaign_id = ?', (g.campaign_id,))
         db.commit(); db.close()
         return redirect(url_for('campaign_home'))
-    when = _parse_session_time(request.form.get('starts_at'))
+    when = _parse_session_time(request.form.get('starts_at'), any_range=True)
     if when is None:
         db.close()
         abort(400)
     old = _as_utc_datetime(db.execute('SELECT next_session_at FROM campaigns WHERE id = ?', (g.campaign_id,)).fetchone()['next_session_at'])
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    # DL-204: a date the person picked wrongly is explained on the card, not answered with an error page.  An unchanged one may be past.
+    problem = 'past' if when != old and when < now - timedelta(minutes=5) else 'far' if when > now + timedelta(days=730) else None
+    if problem:
+        db.close()
+        return redirect(url_for('campaign_home', session_error=problem))
     db.execute('UPDATE campaigns SET next_session_at = ?, next_session_note = ? WHERE id = ?', (when, note or None, g.campaign_id))
     if old != when:
         db.execute('DELETE FROM session_rsvps WHERE campaign_id = ?', (g.campaign_id,))

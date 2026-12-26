@@ -47,6 +47,19 @@
     var d = new Date(initial);
     if (!isNaN(d)) local.value = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes());
   }
+  // DL-204: the whole field opens the calendar and clock, past days are greyed out, and a wrong time is explained here.
+  var stamp = function (d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes()); };
+  var error = form.querySelector('#session-error'), before = local.value;
+  local.min = stamp(new Date());
+  local.addEventListener('click', function () { try { local.showPicker(); } catch (e) { /* an older browser: typing still works */ } });
+  local.addEventListener('input', function () { error.hidden = true; local.removeAttribute('aria-invalid'); });
+  var refuse = function (e, why) {
+    e.preventDefault();
+    error.textContent = error.getAttribute('data-' + why);
+    error.hidden = false;
+    local.setAttribute('aria-invalid', 'true');
+    local.focus();
+  };
   var clearBtn = form.querySelector('[data-session-clear]');
   if (clearBtn && window.confirmAction) clearBtn.addEventListener('click', function (e) {
     e.preventDefault();
@@ -56,7 +69,9 @@
     var clearing = e.submitter && e.submitter.hasAttribute('data-session-clear');
     if (clearing) return;
     var when = new Date(local.value);
-    if (isNaN(when)) { e.preventDefault(); local.focus(); return; }
+    if (isNaN(when)) return refuse(e, 'empty');
+    if (local.value !== before && when < Date.now() - 60000) return refuse(e, 'past');
+    if (when > Date.now() + 730 * 864e5) return refuse(e, 'far');
     hidden.value = when.toISOString();
   });
 })();
