@@ -325,3 +325,8 @@ button, input, select, textarea { font-family: inherit; }
 [data-theme="light"] .guide-card-paper.o-ondark { --oak-sample-ink: rgba(51, 45, 37, 0.78); }
 input::placeholder, textarea::placeholder { color: var(--oak-sample-ink) !important; opacity: 1 !important; }
 .note-editor[data-placeholder]:empty::before { color: var(--oak-sample-ink) !important; }
+
+/* ---------- Spell levels in the character card (DL-185) ---------- */
+.peek-spell-level { display: flex; align-items: center; gap: 10px; margin: 16px 0 8px; font-family: inherit; font-size: var(--fs-sm); font-weight: 600; color: var(--parchment-dim); }
+.peek-spell-level::after { content: ""; flex: 1; height: 1px; background: var(--hairline-strong); }
+.peek-section-title + .peek-spell-level { margin-top: 4px; }

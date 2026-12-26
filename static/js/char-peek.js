@@ -108,10 +108,12 @@
       }
 
       if (c.spells && c.spells.length) {       // the spell list (DL-185): damage rolls like the attacks, grouped by level
-        html += '<div class="peek-section" aria-label="Spells"><div class="peek-section-title">Spells</div><ul class="atk-list">' +
-          c.spells.map(function (sp) {
-            return '<li class="atk-row"><span class="atk-name">' + esc(sp.name) +
-              '<small class="atk-type">' + (sp.spell_level ? 'Level ' + sp.spell_level : 'Cantrip') + (sp.note ? ' \u00b7 ' + esc(sp.note) : '') + '</small></span>' +
+        html += '<div class="peek-section" aria-label="Spells"><div class="peek-section-title">Spells</div>' +
+          c.spells.map(function (sp, i) {      // saved in level order, so a heading opens each new level
+            var head = i && c.spells[i - 1].spell_level === sp.spell_level ? '' :
+              (i ? '</ul>' : '') + '<h4 class="peek-spell-level">' + (sp.spell_level ? 'Level ' + sp.spell_level : 'Cantrips') + '</h4><ul class="atk-list">';
+            return head + '<li class="atk-row"><span class="atk-name">' + esc(sp.name) +
+              (sp.note ? '<small class="atk-type">' + esc(sp.note) + '</small>' : '') + '</span>' +
               (sp.damage && sp.dice_json ? '<button type="button" class="atk-btn atk-btn--dmg" title="Roll ' + esc(sp.name) + ' damage" data-roll-bonus="' + sp.damage_bonus +
                 '" data-roll-dice="' + esc(sp.dice_json) + '" data-roll-label="' + esc(sp.name) + ' damage' + (sp.damage_type ? ' (' + esc(sp.damage_type) + ')' : '') +
                 '"><small>Damage</small><b>' + esc(sp.damage) + '</b></button>' : '') + '</li>';

@@ -76,6 +76,23 @@
   const isRule = (t) => /^\|[\s:|-]+\|$/.test(t) && t.includes('-');
   const cells = (t) => t.slice(1, -1).split('|').map((c) => c.trim());
 
+  // The API's text carries markdown marks ("**_Spells._**", "_italic_").  They become bold and italic elements: nodes only, never HTML.
+  const MARK = /\*\*\*(.+?)\*\*\*|\*\*_(.+?)_\*\*|_\*\*(.+?)\*\*_|\*\*(.+?)\*\*|(?<![\w*])\*(?![\s*])([^*\n]+?)(?<![\s*])\*(?![\w*])|(?<!\w)_(?![\s_])([^_\n]+?)(?<![\s_])_(?!\w)/g;
+
+  function rich(node, text) {
+    let at = 0;
+    for (const m of text.matchAll(MARK)) {
+      if (m.index > at) node.append(text.slice(at, m.index));
+      const both = m[1] || m[2] || m[3];
+      if (both) { const b = el('b'); b.append(rich(el('i'), both)); node.append(b); }
+      else if (m[4]) node.append(rich(el('b'), m[4]));
+      else node.append(rich(el('i'), m[5] || m[6]));
+      at = m.index + m[0].length;
+    }
+    if (at < text.length) node.append(text.slice(at));
+    return node;
+  }
+
   function buildTable(lines) {
     const rule = lines.findIndex(isRule);
     const head = rule > 0 ? lines.slice(0, rule) : [];
@@ -84,11 +101,11 @@
     const table = el('table', 'ref-table');
     if (head.length) {
       const tr = el('tr');
-      cells(head[0]).forEach((c) => tr.append(el('th', null, c)));
+      cells(head[0]).forEach((c) => tr.append(rich(el('th'), c)));
       const thead = el('thead'); thead.append(tr); table.append(thead);
     }
     const tb = el('tbody');
-    body.forEach((l) => { const tr = el('tr'); cells(l).forEach((c) => tr.append(el('td', null, c))); tb.append(tr); });
+    body.forEach((l) => { const tr = el('tr'); cells(l).forEach((c) => tr.append(rich(el('td'), c))); tb.append(tr); });
     table.append(tb); wrap.append(table);
     return wrap;
   }
@@ -99,10 +116,15 @@
     let run = [];
     const flush = () => { if (run.length) { box.append(buildTable(run)); run = []; } };
     blocks.forEach((b) => {
-      const ls = b.split('\n').map((l) => l.trim()).filter(Boolean);
-      if (ls.length && ls.every(isRow)) { run.push(...ls); return; }
-      flush();
-      box.append(el('p', 'ref-text', b));
+      // a table can also sit between lines of text in one block (a summoned creature's stat block), so go line by line
+      let prose = [];
+      const say = () => { if (prose.length) { box.append(rich(el('p', 'ref-text'), prose.join('\n'))); prose = []; } };
+      b.split('\n').map((l) => l.trim()).filter(Boolean).forEach((l) => {
+        if (isRow(l)) { say(); run.push(l); return; }
+        flush();
+        prose.push(l.replace(/^#{1,6}\s+(.*)$/, '**$1**'));
+      });
+      say();
     });
     flush();
   }
