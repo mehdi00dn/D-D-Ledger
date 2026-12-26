@@ -5915,7 +5915,7 @@ body:has(.tool-flyout.open) .pin-action-bubble.is-docked { opacity: 0; pointer-e
 .home-card .session-when { color: var(--paper-ink); }
 .home-card .session-rel { color: var(--paper-accent-ink); font-weight: 500; }
 .home-card .rsvp-btn { background: var(--bg-panel); color: var(--paper-ink); }
-.home-card .rsvp-btn.is-on { color: var(--on-brass); }
+.home-card .rsvp-btn.is-on { background: var(--brass); border-color: var(--brass); color: var(--on-brass); }   /* DL-203: the answer given stays filled */
 .home-card .home-pc { background: var(--bg-panel); border-color: var(--paper-line-strong); }
 .home-card .home-pc:hover, .home-card .home-pc:focus-visible { background: rgba(255, 252, 244, 0.85); border-color: var(--paper-accent-ink); }
 .home-card .home-pc-name, .home-card .home-pc-name > span { color: var(--paper-ink); }
