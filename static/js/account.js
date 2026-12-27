@@ -101,3 +101,102 @@
   boxes.forEach(function (b) { b.addEventListener('change', update); });
   update();
 }());
+
+/* Dropdowns: the settings' selects get the app's own list.  The real <select> stays in the form and holds the value. */
+(function () {
+  'use strict';
+  Array.prototype.forEach.call(document.querySelectorAll('.account-layout select'), function (select, n) {
+    var wrap = document.createElement('div'), button = document.createElement('button'), list = document.createElement('ul');
+    var label = document.querySelector('label[for="' + select.id + '"]');
+    var active = 0, typed = '', typedAt = 0;
+    wrap.className = 'oak-select';
+    button.type = 'button';
+    button.id = 'oak-select-' + n;
+    button.className = 'oak-select-button';
+    button.setAttribute('role', 'combobox');
+    button.setAttribute('aria-haspopup', 'listbox');
+    button.setAttribute('aria-expanded', 'false');
+    button.setAttribute('aria-controls', button.id + '-list');
+    list.id = button.id + '-list';
+    list.className = 'oak-select-list';
+    list.setAttribute('role', 'listbox');
+    list.hidden = true;
+    var items = Array.prototype.map.call(select.options, function (option, i) {
+      var li = document.createElement('li');
+      li.id = button.id + '-' + i;
+      li.setAttribute('role', 'option');
+      li.textContent = option.textContent;
+      li.addEventListener('mousedown', function (e) { e.preventDefault(); });      // keep the focus on the button
+      li.addEventListener('mousemove', function () { mark(i); });
+      li.addEventListener('click', function () { pick(i); });
+      list.appendChild(li);
+      return li;
+    });
+    var show = function () {
+      button.textContent = select.selectedIndex >= 0 ? select.options[select.selectedIndex].textContent : '';
+      items.forEach(function (li, i) { li.setAttribute('aria-selected', i === select.selectedIndex ? 'true' : 'false'); });
+    };
+    var mark = function (i) {
+      active = Math.max(0, Math.min(items.length - 1, i));
+      items.forEach(function (li, k) { li.classList.toggle('is-active', k === active); });
+      button.setAttribute('aria-activedescendant', items[active].id);
+      var li = items[active];
+      if (li.offsetTop < list.scrollTop) list.scrollTop = li.offsetTop;
+      else if (li.offsetTop + li.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = li.offsetTop + li.offsetHeight - list.clientHeight;
+    };
+    var open = function (byKey) {
+      list.hidden = false;
+      var box = button.getBoundingClientRect();
+      wrap.classList.toggle('opens-up', window.innerHeight - box.bottom < list.offsetHeight + 16 && box.top > list.offsetHeight);
+      wrap.classList.toggle('by-key', !!byKey);
+      button.setAttribute('aria-expanded', 'true');
+      mark(select.selectedIndex);
+    };
+    var close = function () {
+      list.hidden = true;
+      button.setAttribute('aria-expanded', 'false');
+      button.removeAttribute('aria-activedescendant');
+    };
+    var pick = function (i) {
+      close();
+      if (i === select.selectedIndex) return;
+      select.selectedIndex = i;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    button.addEventListener('click', function () { if (list.hidden) open(false); else close(); });
+    button.addEventListener('blur', close);
+    button.addEventListener('keydown', function (e) {
+      var key = e.key;
+      if (list.hidden) {
+        if (key === 'ArrowDown' || key === 'ArrowUp' || key === 'Enter' || key === ' ') { e.preventDefault(); open(true); }
+        return;
+      }
+      if (key === 'Escape') { e.preventDefault(); close(); }
+      else if (key === 'Enter' || key === ' ') { e.preventDefault(); pick(active); }
+      else if (key === 'Tab') pick(active);
+      else if (key === 'ArrowDown') { e.preventDefault(); mark(active + 1); }
+      else if (key === 'ArrowUp') { e.preventDefault(); mark(active - 1); }
+      else if (key === 'Home') { e.preventDefault(); mark(0); }
+      else if (key === 'End') { e.preventDefault(); mark(items.length - 1); }
+      else if (key.length === 1) {
+        typed = Date.now() - typedAt > 600 ? key.toLowerCase() : typed + key.toLowerCase();
+        typedAt = Date.now();
+        items.some(function (li, i) { if (li.textContent.toLowerCase().indexOf(typed) !== 0) return false; mark(i); return true; });
+      }
+    });
+    select.addEventListener('change', show);
+    if (label) {
+      label.id = label.id || button.id + '-label';
+      button.setAttribute('aria-labelledby', label.id + ' ' + button.id);
+      list.setAttribute('aria-labelledby', label.id);
+      label.addEventListener('click', function (e) { e.preventDefault(); button.focus(); });
+    }
+    select.parentNode.insertBefore(wrap, select);
+    wrap.appendChild(select);
+    wrap.appendChild(button);
+    wrap.appendChild(list);
+    select.tabIndex = -1;
+    select.setAttribute('aria-hidden', 'true');
+    show();
+  });
+}());
