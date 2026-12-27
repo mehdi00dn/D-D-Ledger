@@ -6539,3 +6539,6 @@ button.slot-pip:disabled { cursor: default; opacity: .6; }
 }
 /* the first-visit hint would sit under the measure choices */
 body:has(#measure-picker:not([hidden])) #nav-hint { visibility: hidden; }
+
+/* fog on a picture: the cover-all button only belongs to pictures */
+.pin-action-bubble:not(.is-picture) #shape-fog-btn { display: none; }

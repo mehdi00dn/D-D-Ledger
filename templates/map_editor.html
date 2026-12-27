@@ -34,7 +34,7 @@
   <ol class="guide-steps">
     <li>{{ icon('cursor') }}<div><b>Move things.</b> Pick the Select tool, then drag a token, shape or picture. Tap or click one to get its buttons: resize, rotate, lock{% if g.is_dm %}, hide from players{% endif %} and delete.</div></li>
     <li>{{ icon('shapes-group') }}<div><b>Draw.</b> Lines, rectangles, ovals, free draw and cones live under the shapes button. Pick a colour first; a new shape is selected as soon as you finish it. The link button on a selected shape attaches it to a token so they move together.</div></li>
-    <li>{{ icon('images') }}<div><b>Add a picture.</b> The pictures button in the shapes menu adds a handout, a room or a clue beside the map, as part of the canvas. Move it, resize it, turn it or remove it; the grid runs over it and tokens can stand on it. Undo brings back a deleted one.</div></li>
+    <li>{{ icon('images') }}<div><b>Add a picture.</b> The pictures button in the shapes menu adds a handout, a room or a clue beside the map, as part of the canvas. Move it, resize it, turn it or remove it; the grid runs over it and tokens can stand on it.{% if g.is_dm %} The fog brush covers parts of a picture too, and the fog moves with it.{% endif %} Undo brings back a deleted one.</div></li>
     <li>{{ icon('ruler') }}<div><b>Measure.</b> Drag with the ruler for the true distance in squares and feet, diagonals included. Cone, sphere, line and cube show a spell's reach. With "Show to table" on, everyone sees it for a few seconds.</div></li>
     <li>{{ icon('maximize') }}<div><b>Look around.</b> Zoom with Ctrl + scroll (or pinch with two fingers) and pan by holding Space and dragging (or dragging with two fingers). Reset zoom puts it back.</div></li>
     <li>{{ icon('user') }}<div><b>Tokens.</b> Pick a character from the Characters list, then click the map to drop its token. The marker buttons drop an animal, a monster or a weapon the same way. {% if g.is_dm %}Assign a token to a player so they can move it themselves, and use fog to hide what the party has not found yet.{% else %}You can move the tokens that are assigned to you, unless the DM has locked the map.{% endif %}</div></li>
@@ -221,6 +221,7 @@
       <button type="button" class="btn-icon" id="shape-angle-toggle" title="Toggle angle handles (widen/narrow the cone)" hidden>{{ icon('angle-tool') }}</button>
       {% if g.is_dm %}<button type="button" class="btn-icon shape-hide-btn" id="shape-hide-btn" title="Hide from players" aria-pressed="false">{{ icon('eye-off') }}</button>{% endif %}
       <button type="button" class="btn-icon" id="shape-attach-btn" title="Attach to a token: the shape then moves with it" aria-pressed="false">{{ icon('link') }}</button>
+      {% if g.is_dm %}<button type="button" class="btn-icon" id="shape-fog-btn" title="Cover this picture with fog" aria-label="Cover this picture with fog">{{ icon('cloud-plus') }}</button>{% endif %}
       <button type="button" class="btn-icon" id="shape-lock-btn" title="Lock in place">{{ icon('lock') }}</button>
       <button type="button" class="btn-icon btn-icon-danger" id="shape-delete-btn" title="Delete">{{ icon('trash-2') }}</button>
     </div>
@@ -307,5 +308,6 @@
 <script src="{{ url_for('static', filename='js/map-fog.js') }}"></script>
 <script src="{{ url_for('static', filename='js/map-live.js') }}"></script>
 <script src="{{ url_for('static', filename='js/map-pointer.js') }}"></script>
+<script src="{{ url_for('static', filename='js/map-picture-fog.js') }}"></script>
 <script src="{{ url_for('static', filename='js/map.js') }}"></script>
 {% endblock %}

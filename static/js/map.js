@@ -232,12 +232,54 @@
     fogToggle.addEventListener('change', () => { if (fogToggle.checked) fog.fillAll(); else fog.clearAll(); });
   }
   const isFogTool = (t) => t === 'fog-add' || t === 'fog-erase';
+  const inPictureFog = (x, y) => drawings.some((d) => isPicture(d) && window.MapPictureFog.pointFogged(d, x, y));
+
+  // ---- the fog brush on pictures (map-picture-fog.js): one stroke covers or clears whatever pictures it passes over ----
+  let picStroke = null;                                 // {before: Map(picture -> fog), last}
+  const fogCopy = (d) => (d.data.fog ? { ...d.data.fog } : null);
+  async function savePictureFog(d, value) {
+    if (value) d.data.fog = { ...value }; else delete d.data.fog;
+    redraw();
+    await mapWrite(`/campaigns/${window.CAMPAIGN_ID}/api/maps/${mapId}/drawings/${d.id}/fog`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value || { cols: 1, rows: 1, mask: 'AA==' }),
+    });
+  }
+  function commitPictureFog(before) {                   // saves every changed picture as one undo step
+    const changes = [...before].map(([d, was]) => ({ d, was, now: fogCopy(d) }));
+    changes.forEach((c) => savePictureFog(c.d, c.now));
+    if (changes.length) pushCommand({
+      label: 'picture-fog',
+      undo: async () => { for (const c of changes) await savePictureFog(c.d, c.was); },
+      redo: async () => { for (const c of changes) await savePictureFog(c.d, c.now); },
+    });
+  }
+  function picDab(pos) {
+    const brush = parseInt(fogBrushInput.value, 10) || 100, value = currentTool === 'fog-erase' ? 0 : 1;
+    const from = picStroke.last || pos, steps = Math.max(1, Math.ceil(Math.hypot(pos.x - from.x, pos.y - from.y) / (brush / 4)));
+    drawings.filter(isPicture).forEach((d) => {
+      const was = fogCopy(d);
+      let changed = false;
+      for (let i = 1; i <= steps; i++) {
+        if (window.MapPictureFog.dab(d, from.x + (pos.x - from.x) * i / steps, from.y + (pos.y - from.y) * i / steps, brush, value)) changed = true;
+      }
+      if (changed && !picStroke.before.has(d)) picStroke.before.set(d, was);
+    });
+    picStroke.last = pos;
+    redraw();
+  }
+  function endPictureStroke() {
+    if (!picStroke) return;
+    const { before } = picStroke;
+    picStroke = null;
+    commitPictureFog(before);
+  }
+
   // Players: a token under fog can be seen through it but not clicked.
   function markFoggedPins() {
     if (!fog || window.IS_DM) return;
     document.querySelectorAll('.map-pin').forEach((el) => {
       const x = parseFloat(el.dataset.x), y = parseFloat(el.dataset.y);
-      el.classList.toggle('pin-in-fog', isFinite(x) && isFinite(y) && fog.pointFogged(x, y));
+      el.classList.toggle('pin-in-fog', isFinite(x) && isFinite(y) && (fog.pointFogged(x, y) || inPictureFog(x, y)));
     });
   }
   if (fogBrushInput) {
@@ -750,8 +792,14 @@
     const hasFill = (d.fill_opacity || 0) > 0.001;
     if (d.kind === 'image') {
       const img = mapImageFor(d);
+      const covered = window.MapPictureFog.cover(d);
       if (img && img.complete && img.naturalWidth) {
         ctx.drawImage(img, -w / 2, -h / 2, w, h);
+        if (covered) {                                   // the DM sees through the fog; a Player does not
+          ctx.globalAlpha = window.IS_DM ? 0.62 : 1;
+          ctx.drawImage(covered, -w / 2, -h / 2, w, h);
+          ctx.globalAlpha = base;
+        }
       } else {                                           // still loading: a dashed frame holds the place
         ctx.setLineDash([Math.max(6, naturalWidth / 160), Math.max(5, naturalWidth / 200)]);
         ctx.strokeRect(-w / 2, -h / 2, w, h);
@@ -1259,6 +1307,13 @@
     shapeBubble.classList.toggle('is-picture', isPicture(d));      // a picture only has: size, turn, remove
     syncHideButton(shapeHideBtn, selectedShapeIds.size > 1 ? [...selectedShapeIds].every((id) => (drawings.find((x) => x.id === id) || {}).dm_only) : d.dm_only);
     syncAttachButton();
+    const fogButton = document.getElementById('shape-fog-btn');
+    if (fogButton) {
+      const covered = isPicture(d) && !!d.data.fog;
+      fogButton.classList.toggle('is-on', covered);
+      fogButton.title = covered ? 'Clear the fog from this picture' : 'Cover this picture with fog';
+      fogButton.setAttribute('aria-label', fogButton.title);
+    }
     applyBubbleScale();
     if (shapeBubble.classList.contains('is-docked')) { shapeBubble.hidden = false; return; }
     const wrapRect = stageWrap.getBoundingClientRect();
@@ -1423,6 +1478,15 @@
     }
     const d = drawings.find((s) => s.id === selectedShapeId);
     if (d) deleteShape(d);
+  });
+  const shapeFogBtn = document.getElementById('shape-fog-btn');   // DM only: cover or clear a whole picture
+  if (shapeFogBtn) shapeFogBtn.addEventListener('click', () => {
+    const before = new Map();
+    const picked = (selectedShapeIds.size ? [...selectedShapeIds] : [selectedShapeId]).map((id) => drawings.find((s) => s.id === id)).filter(isPicture);
+    const clear = picked.every((d) => d.data.fog);
+    picked.forEach((d) => { before.set(d, fogCopy(d)); if (clear) delete d.data.fog; else window.MapPictureFog.fill(d); });
+    commitPictureFog(before);
+    positionShapeBubble();
   });
   shapeLockBtn.addEventListener('click', async () => {
     const ids = selectedShapeIds.size ? [...selectedShapeIds] : (selectedShapeId != null ? [selectedShapeId] : []);
@@ -2315,10 +2379,11 @@
     applyMapState(d.state);
     applyServerMeasures(d.measures);
 
-    if (!(activeDrag || previewShape) && JSON.stringify(d.drawings) !== JSON.stringify(drawings)) {
+    if (!(activeDrag || previewShape || picStroke) && JSON.stringify(d.drawings) !== JSON.stringify(drawings)) {
       drawings = d.drawings;
       if (live) live.savedStateArrived();
       redraw();
+      markFoggedPins();
     }
     const draggingPin = activeDrag && (activeDrag.type === 'move-pin' || activeDrag.type === 'resize-pin' || activeDrag.type === 'rotate-pin');
     if (d.pins && !draggingPin && JSON.stringify(d.pins) !== JSON.stringify(pins)) {
@@ -2480,7 +2545,16 @@
       return;
     }
     if (readOnly()) return;
-    if (isFogTool(currentTool)) { if (fog && window.IS_DM && e.button === 0) fog.begin(e); return; }
+    if (isFogTool(currentTool)) {
+      if (fog && window.IS_DM && e.button === 0) {
+        const at = eventPos(e);
+        picStroke = { before: new Map(), last: null };
+        // a stroke that starts on a picture leaves the map underneath it alone
+        if (!drawings.some((d) => isPicture(d) && window.MapPictureFog.contains(d, at.x, at.y))) fog.begin(e);
+        picDab(at);
+      }
+      return;
+    }
     const pos = eventPos(e);
 
     if (currentTool === 'select') {
@@ -2609,7 +2683,7 @@
       if (ruler && ruler.dragging) { ruler.b = eventPos(e); shareMeasureMoving(); redraw(); }
       return;
     }
-    if (isFogTool(currentTool)) { if (fog && window.IS_DM) fog.move(e); return; }
+    if (isFogTool(currentTool)) { if (fog && window.IS_DM) { fog.move(e); if (picStroke) picDab(eventPos(e)); } return; }
     // Hover detection for the "click to unlock" icon (select tool only).
     if (currentTool === 'select' && !drawState && !activeDrag) {
       const pos = eventPos(e);
@@ -2806,6 +2880,7 @@
   });
 
   window.addEventListener('mouseup', async (e) => {
+    if (picStroke) { endPictureStroke(); if (fog) fog.end(); return; }
     if (fog && fog.isPainting()) { fog.end(); return; }
     if (activeDrag) {
       const drag = activeDrag;

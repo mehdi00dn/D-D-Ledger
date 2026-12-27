@@ -52,6 +52,12 @@ _IMAGE_REF = re.compile(r'^(avatars|sheets|maps)/[A-Za-z0-9_\-]{1,80}\.(png|jpe?
 _COLOR = re.compile(r'^#[0-9a-fA-F]{6}$')
 _BATCH = re.compile(r'^[A-Za-z0-9_\-]{1,40}$')
 _GRID_COLORS = ('gray', 'white', 'black')
+def _picture_extras(data):
+    """What a picture keeps from an imported file besides the image itself: its fog, if it is well formed."""
+    covered = data.get('fog') if isinstance(data, dict) else None
+    return {'fog': {k: covered[k] for k in ('cols', 'rows', 'mask')}} if fog.picture_fog(covered) else {}
+
+
 _DRAWING_KINDS = ('line', 'rect', 'oval', 'pen', 'angle', 'image')
 _REF_MAX = 2_147_483_647
 _COORD = 1_000_000.0
@@ -129,7 +135,7 @@ def build_manifest(db, campaign_id, exported_at):
             geometry = {}
         image_file = None
         if d['kind'] == 'image':                        # a picture on the map travels as a file in the zip, not as a storage key
-            image_file, geometry = geometry.get('path'), {}
+            image_file, geometry = geometry.get('path'), ({'fog': geometry['fog']} if geometry.get('fog') else {})
             if not image_file:
                 continue
         drawings_by_map.setdefault(d['map_id'], []).append({
@@ -416,7 +422,7 @@ def normalize_manifest(raw, *, sanitize_notes, sanitize_bio, icon_keys, class_ke
                 if picture is None:
                     continue                                # a picture without its file would be an empty frame
             drawings.append({
-                'kind': d['kind'], 'image_file': picture, 'data': {} if picture else _geometry(d.get('data')),
+                'kind': d['kind'], 'image_file': picture, 'data': _picture_extras(d.get('data')) if picture else _geometry(d.get('data')),
                 'cx': _num(d.get('cx'), 0.0, -_COORD, _COORD), 'cy': _num(d.get('cy'), 0.0, -_COORD, _COORD),
                 'w': _num(d.get('w'), 0.0, 0.0, _COORD), 'h': _num(d.get('h'), 0.0, 0.0, _COORD),
                 'rotation': _num(d.get('rotation'), 0.0, -3600.0, 3600.0),

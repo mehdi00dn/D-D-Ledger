@@ -102,3 +102,39 @@ def composite(image_bytes, raw, cols, rows):
     # host will send in one response, so the Player's copy is a high-quality lossy WebP.
     out.convert('RGBA' if has_alpha else 'RGB').save(buf, 'WEBP', quality=92, method=4)
     return buf.getvalue(), 'image/webp'
+
+
+# ---- fog on a picture placed beside the map ----
+# It lives in the picture's own data ({'fog': {cols, rows, mask}}), one bit per cell of a grid laid over the picture, so it moves,
+# turns and resizes with it.  `mask` is stored compressed, like the map's.
+PICTURE_MAX_SIDE = 256
+
+
+def picture_fog(stored):
+    """(raw, cols, rows) of a stored picture fog, or None when there is none or it is damaged."""
+    try:
+        cols, rows = int(stored['cols']), int(stored['rows'])
+        if not (0 < cols <= PICTURE_MAX_SIDE and 0 < rows <= PICTURE_MAX_SIDE):
+            return None
+        want = packed_len(cols, rows)
+        raw = zlib.decompressobj().decompress(base64.b64decode(stored['mask']), want + 1)     # bounded: an imported file is not trusted
+    except (KeyError, TypeError, ValueError, zlib.error):
+        return None
+    return (raw, cols, rows) if len(raw) == want and any_fogged(raw) else None
+
+
+def picture_fog_from_client(data):
+    """The stored form of {cols, rows, mask} sent by the page, None for an all-clear mask, ValueError if malformed."""
+    try:
+        cols, rows = int(data['cols']), int(data['rows'])
+    except (KeyError, TypeError, ValueError):
+        raise ValueError('bad fog grid')
+    if not (0 < cols <= PICTURE_MAX_SIDE and 0 < rows <= PICTURE_MAX_SIDE):
+        raise ValueError('bad fog grid')
+    raw = decode_client(data.get('mask'), cols, rows)
+    return {'cols': cols, 'rows': rows, 'mask': to_storage(raw)} if any_fogged(raw) else None
+
+
+def picture_fog_for_client(stored):
+    got = picture_fog(stored)
+    return {'cols': got[1], 'rows': got[2], 'mask': to_client(got[0])} if got else None

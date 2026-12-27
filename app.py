@@ -7029,7 +7029,7 @@ def _import_campaign(db, zf, c, *, owner_id=None, enforce_quota=True, decoded=No
                 picture = keep(d.get('image_file'), 'maps')
                 if picture is None:
                     continue
-                geometry = {'path': picture}
+                geometry = {'path': picture, **({'fog': geometry['fog']} if geometry.get('fog') else {})}
             db.execute('INSERT INTO map_drawings (map_id, kind, data, cx, cy, w, h, rotation, color, fill, fill_opacity, sort_order, locked, dm_only, attached_pin_id) '
                        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                        (map_id, d['kind'], json.dumps(geometry), d['cx'] * k, d['cy'] * k, d['w'] * k, d['h'] * k, d['rotation'], d['color'],
@@ -7719,6 +7719,12 @@ def _map_drawings_payload(db, map_id):
         if d['kind'] == 'image':
             path = (d['data'] or {}).get('path')
             d['url'] = url_for('uploaded_file', filename=path) if path and _UPLOAD_KEY_RE.match(path) else None
+            covered = fog.picture_fog_for_client((d['data'] or {}).get('fog'))
+            d['data'] = {'path': path, **({'fog': covered} if covered else {})}
+            if covered and not g.is_dm:                    # a Player gets this picture only with the covered parts painted out
+                d['data'] = {'fog': covered}
+                d['url'] = url_for('api_map_picture', campaign_id=g.campaign_id, map_id=map_id, drawing_id=d['id'],
+                                   v=hashlib.sha1(covered['mask'].encode()).hexdigest()[:10])
         if d.get('attached_pin_id') in hidden_pins:
             d['attached_pin_id'] = None                    # a Player is never told a hidden token exists
         result.append(d)
@@ -7767,7 +7773,14 @@ def api_map_drawings_add(map_id):
         if not owned:
             db.close()
             return api_error('Unknown image.', 400)
-        geometry = {'path': path}
+        covered = None
+        if g.is_dm and (geometry or {}).get('fog'):
+            try:
+                covered = fog.picture_fog_from_client(geometry['fog'])
+            except ValueError as e:
+                db.close()
+                return api_error(str(e), 400)
+        geometry = {'path': path, **({'fog': covered} if covered else {})}
         dm_only = 0
         locked = 0
         mm = db.execute('SELECT image_width, image_height FROM maps WHERE id = ?', (map_id,)).fetchone()
@@ -7852,6 +7865,10 @@ def api_map_drawing_update(map_id, drawing_id):
             box['cx'], box['cy'], box['w'], box['h'] = _clamp_image_box(float(mm['image_width'] or 1000), float(mm['image_height'] or 1000),
                                                                       box['cx'], box['cy'], box['w'], box['h'], box['rotation'])
             data = {**data, **box}
+    if 'data' in data:
+        kind = db.execute('SELECT kind FROM map_drawings WHERE id = ? AND map_id = ?', (drawing_id, map_id)).fetchone()
+        if kind is not None and kind['kind'] == 'image':           # its file and fog change only through their own routes
+            data = {k: v for k, v in data.items() if k != 'data'}
     fields = []
     values = []
     for key in ('cx', 'cy', 'w', 'h', 'rotation', 'fill_opacity'):
@@ -7891,6 +7908,9 @@ def api_map_drawing_update(map_id, drawing_id):
 @map_edit_allowed
 def api_map_drawing_delete(map_id, drawing_id):
     db = get_db()
+    if not g.is_dm and drawing_id in _fogged_picture_ids(db, map_id):
+        db.close()
+        return api_error('Only the DM can remove a picture with fog on it.', 403)
     db.execute('DELETE FROM map_drawings WHERE id = ? AND map_id = ?' + ('' if g.is_dm else _PLAYER_SEES), (drawing_id, map_id))
     db.commit()
     db.close()
@@ -7902,7 +7922,77 @@ def api_map_drawing_delete(map_id, drawing_id):
 @map_edit_allowed
 def api_map_drawings_clear(map_id):
     db = get_db()
-    db.execute('DELETE FROM map_drawings WHERE map_id = ?' + ('' if g.is_dm else _PLAYER_SEES), (map_id,))
+    keep = [] if g.is_dm else sorted(_fogged_picture_ids(db, map_id))
+    db.execute('DELETE FROM map_drawings WHERE map_id = ?' + ('' if g.is_dm else _PLAYER_SEES)
+               + (' AND id NOT IN (%s)' % ','.join('?' * len(keep)) if keep else ''), [map_id] + keep)
+    db.commit()
+    db.close()
+    return jsonify({'ok': True})
+
+
+def _fogged_picture_ids(db, map_id):
+    out = set()
+    for r in db.execute("SELECT id, data FROM map_drawings WHERE map_id = ? AND kind = 'image'", (map_id,)).fetchall():
+        if fog.picture_fog((json.loads(r['data']) or {}).get('fog')):
+            out.add(r['id'])
+    return out
+
+
+def _picture_row(db, map_id, drawing_id):
+    row = db.execute("SELECT data FROM map_drawings WHERE id = ? AND map_id = ? AND kind = 'image'", (drawing_id, map_id)).fetchone()
+    return None if row is None else json.loads(row['data'])
+
+
+@app.route('/campaigns/<campaign:campaign_id>/api/maps/<gamemap:map_id>/drawings/<int:drawing_id>/image')
+@campaign_access_required
+def api_map_picture(map_id, drawing_id):
+    """A picture beside the map.  The DM gets the original; a Player gets it with every fogged part painted out."""
+    db = get_db()
+    geometry = _picture_row(db, map_id, drawing_id)
+    db.close()
+    path = (geometry or {}).get('path') or ''
+    km = _UPLOAD_KEY_RE.match(path)
+    if not km:
+        abort(404)
+    covered = None if g.is_dm else fog.picture_fog(geometry.get('fog'))
+    etag = hashlib.sha1((path + ('|' + geometry['fog']['mask'] if covered else '')).encode()).hexdigest()[:16]
+    if request.if_none_match.contains(etag):
+        resp = Response(status=304)
+    else:
+        data = get_storage().get(UPLOADS, path)
+        if data is None:
+            abort(404)
+        mimetype = images.EXT_TO_CONTENT_TYPE[km.group(2).lower()]
+        if covered:
+            try:
+                data, mimetype = fog.composite(data, *covered)
+            except Exception:
+                abort(500)              # never fall back to the uncovered picture for a Player
+        resp = Response(data, mimetype=mimetype)
+    resp.headers['ETag'] = '"%s"' % etag
+    resp.headers['Cache-Control'] = 'private, no-cache'
+    resp.headers['X-Content-Type-Options'] = 'nosniff'
+    return resp
+
+
+@app.route('/campaigns/<campaign:campaign_id>/api/maps/<gamemap:map_id>/drawings/<int:drawing_id>/fog', methods=['POST'])
+@campaign_access_required
+@dm_required
+def api_map_picture_fog(map_id, drawing_id):
+    """DM only. Body: {"cols", "rows", "mask"}; an all-clear mask removes the fog from the picture."""
+    try:
+        covered = fog.picture_fog_from_client(request.get_json(silent=True) or {})
+    except ValueError as e:
+        return api_error(str(e), 400)
+    db = get_db()
+    geometry = _picture_row(db, map_id, drawing_id)
+    if geometry is None:
+        db.close()
+        abort(404)
+    geometry.pop('fog', None)
+    if covered:
+        geometry['fog'] = covered
+    db.execute('UPDATE map_drawings SET data = ? WHERE id = ? AND map_id = ?', (json.dumps(geometry), drawing_id, map_id))
     db.commit()
     db.close()
     return jsonify({'ok': True})
