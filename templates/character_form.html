@@ -137,12 +137,12 @@
           <input type="number" id="max_hp" name="max_hp" min="1" value="{{ character.max_hp if character else 10 }}">
         </label>
         <label class="cf-vital" for="armor_class">
-          <span class="cf-vital-icon">{{ icon('shield') }}</span>
+          <span class="cf-vital-icon">{{ icon('armor') }}</span>
           <span class="cf-vital-label">Armor class</span>
           <input type="number" id="armor_class" name="armor_class" min="0" value="{{ character.armor_class if character else 10 }}">
         </label>
         <label class="cf-vital" for="speed">
-          <span class="cf-vital-icon">{{ icon('move') }}</span>
+          <span class="cf-vital-icon">{{ icon('speed') }}</span>
           <span class="cf-vital-label">Speed <small>ft</small></span>
           <input type="number" id="speed" name="speed" min="0" max="500" step="5" value="{{ character.speed if character and character.speed is not none else 30 }}">
         </label>
