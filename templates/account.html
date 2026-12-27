@@ -1,6 +1,6 @@
 {% extends "site_base.html" %}
 {% from "_friends.html" import person, act with context %}
-{% from "_icons.html" import icon %}
+{% from "_icons.html" import icon, class_icon %}
 {% set active_page = 'account' %}
 {% block title %}Account settings — Oaken{% endblock %}
 
@@ -31,12 +31,12 @@
 
 <div class="account-layout">
 <nav class="account-nav" aria-label="Account settings">
-  <a href="#profile" data-section-link="profile">Profile</a>
-  <a href="#friends" data-section-link="friends">Friends{% if px.friend_requests %} <span class="cf-count">{{ px.friend_requests }}</span>{% endif %}</a>
-  <a href="#privacy" data-section-link="privacy">Privacy</a>
-  <a href="#security" data-section-link="security">Sign-in and security</a>
-  <a href="#appearance" data-section-link="appearance">Appearance</a>
-  <a href="#data" data-section-link="data">Your data</a>
+  <a href="#profile" data-section-link="profile">{{ icon('user') }} Profile</a>
+  <a href="#friends" data-section-link="friends">{{ icon('heart') }} Friends{% if px.friend_requests %} <span class="cf-count">{{ px.friend_requests }}</span>{% endif %}</a>
+  <a href="#privacy" data-section-link="privacy">{{ icon('eye-off') }} Privacy</a>
+  <a href="#security" data-section-link="security">{{ icon('lock') }} Sign-in and security</a>
+  <a href="#appearance" data-section-link="appearance">{{ icon('sun') }} Appearance</a>
+  <a href="#data" data-section-link="data">{{ icon('download') }} Your data</a>
 </nav>
 <div class="account-sections">
 
@@ -44,7 +44,8 @@
   <div class="form-section" data-section="profile">
     <p class="form-section-title">Profile</p>
 
-    <div class="field u-mb14">
+    <div class="acct-identity">
+    <div class="field acct-avatar">
       <label>Avatar</label>
       <div class="avatar-preview-row">
         <div class="avatar-frame-wrap">
@@ -69,6 +70,7 @@
       <input type="hidden" name="remove_avatar" id="account-remove-avatar-input" value="">
     </div>
 
+    <div class="acct-identity-fields">
     <div class="field u-mb14">
       <label for="display_name">Display name</label>
       <input type="text" id="display_name" name="display_name" value="{{ form.display_name or '' }}" maxlength="40" placeholder="{{ profile.username }}" autocomplete="nickname">
@@ -79,6 +81,8 @@
       <label for="bio">Bio</label>
       <textarea id="bio" name="bio" maxlength="500" rows="4" placeholder="A line or two about you as a player or DM">{{ form.bio or '' }}</textarea>
     </div>
+    </div>
+    </div>
   </div>
 
   {% if px.ready and px.details_ready %}
@@ -87,10 +91,10 @@
     <p class="form-section-title">About you as a player</p>
     <p class="hint-text u-m0-12">All optional. Shown on your profile together with how many campaigns you are in and how many player characters you keep.</p>
     <fieldset class="field u-mb14 class-pick">
-      <legend>Favourite classes <span class="hint-text">(up to {{ favourite_classes_max }})</span></legend>
-      <div class="chip-pick">
+      <legend>Favourite classes <span class="hint-text class-count" data-max="{{ favourite_classes_max }}" aria-live="polite">(up to {{ favourite_classes_max }})</span></legend>
+      <div class="chip-pick class-grid">
         {% for c in character_classes %}
-        <label class="chip-option"><input type="checkbox" name="favourite_classes" value="{{ c.key }}" {{ 'checked' if c.key in px.details.classes else '' }}><span>{{ c.label }}</span></label>
+        <label class="chip-option"><input type="checkbox" name="favourite_classes" value="{{ c.key }}" {{ 'checked' if c.key in px.details.classes else '' }}><span>{{ class_icon(c.key) }}<b>{{ c.label }}</b></span></label>
         {% endfor %}
       </div>
     </fieldset>
@@ -116,7 +120,7 @@
       {% for key, opt in profile_visibility_options.items() %}
       <label class="access-option">
         <input type="radio" name="profile_visibility" value="{{ key }}" {{ 'checked' if px.visibility == key else '' }}>
-        <span class="access-option-card"><b>{{ opt[0] }}</b><span>{{ opt[1] }}</span></span>
+        <span class="access-option-card">{{ icon({'public': 'globe', 'friends': 'heart', 'private': 'lock'}.get(key, 'eye-off'), 'acct-card-icon') }}<b>{{ opt[0] }}</b><span>{{ opt[1] }}</span></span>
       </label>
       {% endfor %}
     </div>
@@ -125,7 +129,7 @@
   <div class="form-section" data-section="privacy">
     <p class="form-section-title">What the page shows</p>
     <p class="hint-text u-m0-12">Your bio, your player details and your featured characters can be narrower than the page itself. People who cannot see a part simply do not see it.</p>
-    <div class="form-row">
+    <div class="acct-rows">
       <div class="field">
         <label for="bio_visibility">Bio</label>
         <select id="bio_visibility" name="bio_visibility">{% for key, label in element_visibility_options.items() %}<option value="{{ key }}" {{ 'selected' if px.bio_visibility == key else '' }}>{{ label }}</option>{% endfor %}</select>
@@ -297,9 +301,9 @@
     <p class="form-section-title">Appearance</p>
     <p class="hint-text u-m0-12">Saved on this device. The moon and sun button in the menu changes it too.</p>
     <div class="access-options" role="radiogroup" aria-label="Theme">
-      <label class="access-option"><input type="radio" name="theme_pref" value="dark"><span class="access-option-card"><b>Dark</b><span>Easy on the eyes at a dim table.</span></span></label>
-      <label class="access-option"><input type="radio" name="theme_pref" value="light"><span class="access-option-card"><b>Light</b><span>Parchment colours for bright rooms.</span></span></label>
-      <label class="access-option"><input type="radio" name="theme_pref" value="system"><span class="access-option-card"><b>Match my device</b><span>Follows your phone or computer setting.</span></span></label>
+      <label class="access-option"><input type="radio" name="theme_pref" value="dark"><span class="access-option-card">{{ icon('moon', 'acct-card-icon') }}<b>Dark</b><span>Easy on the eyes at a dim table.</span></span></label>
+      <label class="access-option"><input type="radio" name="theme_pref" value="light"><span class="access-option-card">{{ icon('sun', 'acct-card-icon') }}<b>Light</b><span>Parchment colours for bright rooms.</span></span></label>
+      <label class="access-option"><input type="radio" name="theme_pref" value="system"><span class="access-option-card">{{ icon('settings', 'acct-card-icon') }}<b>Match my device</b><span>Follows your phone or computer setting.</span></span></label>
     </div>
   </div>
 </div>

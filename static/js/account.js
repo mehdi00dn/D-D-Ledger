@@ -85,3 +85,19 @@
     if (media.addEventListener) media.addEventListener('change', onDeviceChange);
   }
 }());
+
+/* Favourite classes: say how many are picked, and hold the rest once the limit is reached. */
+(function () {
+  'use strict';
+  var count = document.querySelector('.class-count');
+  if (!count) return;
+  var max = parseInt(count.getAttribute('data-max'), 10);
+  var boxes = Array.prototype.slice.call(document.querySelectorAll('input[name="favourite_classes"]'));
+  var update = function () {
+    var picked = boxes.filter(function (b) { return b.checked; }).length;
+    count.textContent = '(' + picked + ' of ' + max + ' picked)';
+    boxes.forEach(function (b) { b.disabled = !b.checked && picked >= max; });
+  };
+  boxes.forEach(function (b) { b.addEventListener('change', update); });
+  update();
+}());
