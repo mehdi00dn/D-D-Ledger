@@ -992,6 +992,16 @@
   // ---------------------------------------------------------------------
   // Pins
   // ---------------------------------------------------------------------
+  // How hurt an NPC token looks (the server sends only the state): drops clustered on the lower right of its rim.
+  const BLOOD = { wounded: [1, 'Wounded'], bloodied: [2, 'Bloodied'], critical: [3, 'Critically bloodied'], defeated: [0, 'Defeated'] };
+  const DROP_SVG = '<svg viewBox="180 40 666 940" aria-hidden="true"><path d="M513 64.22s296.83 418.95 296.83 598.5c0 163.83-133.01 296.83-296.83 296.83S216.17 826.54 216.17 662.72C216.17 483.17 513 64.22 513 64.22z"/></svg>';
+  function bloodMarkup(state) {
+    if (!BLOOD[state]) return '';
+    const [drops, name] = BLOOD[state];
+    const inner = drops ? DROP_SVG.repeat(drops) : '<img src="/static/icons/pins/skull.svg" alt="">';
+    return `<span class="pin-blood pin-blood--${drops}" role="img" aria-label="${name}" title="${name}">${inner}</span>`;
+  }
+
   function pinMarkup(p) {
     const isChar = p.pin_type === 'character';
     const scale = p.scale || 1;
@@ -1000,7 +1010,7 @@
     const leftPct = (p.x / naturalWidth) * 100;
     const topPct = (p.y / naturalHeight) * 100;
     const borderColor = isChar ? safeColor(p.group_color, '#c9a24b') : '#c9a24b';
-    const dead = isChar && p.is_dead;
+    const dead = (isChar && p.is_dead) || p.blood === 'defeated';
     const avatarInner = isChar
       ? (p.avatar_path ? `<img src="/uploads/${escapeHtml(p.avatar_path)}" alt="">` : USER_FALLBACK_ICON)
       : `<img src="${PROP_ICON_SRC[p.icon_key] || PROP_ICON_SRC.paw}" alt="" class="prop-icon-img">`;
@@ -1017,6 +1027,7 @@
         <div class="map-pin-visual ${dead ? 'is-dead' : ''}" data-bc="${borderColor}" data-rot="${Number(p.rotation || 0).toFixed(2)}">
           <div class="map-pin-avatar">${avatarInner}</div>
         </div>
+        ${bloodMarkup(p.blood)}
         <span class="map-pin-label">${label}${p.owner_name && window.IS_DM ? `<small class="pin-owner-chip">${escapeHtml(p.owner_name)}</small>` : ''}</span>
         ${unlockOverlay}
       </div>`;

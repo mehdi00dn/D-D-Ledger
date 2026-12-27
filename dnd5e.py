@@ -237,3 +237,18 @@ def damage_roll_spec(damage):
         return None
     count, sides, bonus = parsed
     return {str(sides): count}, bonus
+
+
+def blood_state(current_hp, max_hp):
+    """How hurt a creature looks: 'unscathed', 'wounded' (over half), 'bloodied' (half or less), 'critical' (a quarter or
+    less) or 'defeated'.  Temporary hit points are not counted.  None when its current HP is not tracked."""
+    if current_hp is None:
+        return None
+    current, maximum = int(current_hp), int(max_hp or 0)
+    if current <= 0 or maximum <= 0:
+        return 'defeated'
+    if current >= maximum:
+        return 'unscathed'
+    if current > maximum // 2:
+        return 'wounded'
+    return 'critical' if current * 4 <= maximum else 'bloodied'

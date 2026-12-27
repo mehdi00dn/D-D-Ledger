@@ -8087,6 +8087,7 @@ def _map_pins_payload(db, map_id):
             plain_total[r['character_id']] = plain_total.get(r['character_id'], 0) + 1
     result = []
     for p in rows:
+        hp_now = hp_max = None
         if p['pin_type'] == 'character':
             c = chars.get(p['character_id'])
             if c is None or npc_is_hidden(c['is_npc'], c['char_made_by'], c['is_ally']):
@@ -8104,6 +8105,7 @@ def _map_pins_payload(db, map_id):
                 if plain_total.get(p['character_id'], 0) > 1:
                     plain_seen[p['character_id']] = plain_seen.get(p['character_id'], 0) + 1
                     p['char_name'] = f"{p['char_name']} #{plain_seen[p['character_id']]}"
+            hp_now, hp_max = p.get('current_hp'), p.get('char_max_hp')
             if not g.is_dm and is_foe(p['is_npc'], p.get('is_ally')):
                 p['hidden_stats'] = True
                 p['current_hp'] = None
@@ -8127,11 +8129,14 @@ def _map_pins_payload(db, map_id):
             p.update(dict(live))
             p.pop('char_made_by', None)
             p['char_name'] = battle_display_names.get(p['participant_id'], p['char_name'])
+            hp_now, hp_max = p.get('current_hp'), p.get('char_max_hp')
             if not g.is_dm and is_foe(p['is_npc'], p.get('is_ally')):
                 p['hidden_stats'] = True
                 p['current_hp'] = None
                 p['char_max_hp'] = None
                 p['class_key'] = None
+        # NPC tokens show how hurt they look.  It is worked out here so that a Player gets the state and never the numbers.
+        p['blood'] = dnd5e.blood_state(hp_now, hp_max) if p.get('is_npc') else None
         result.append(p)
     owner_ids = sorted({p['owner_user_id'] for p in result if p.get('owner_user_id') is not None})
     owner_names = {}
