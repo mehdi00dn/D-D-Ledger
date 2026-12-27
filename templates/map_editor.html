@@ -54,10 +54,10 @@
     <span class="map-toolbar-toggle-icon" id="map-toolbar-toggle-icon" aria-hidden="true"></span> Tools {{ icon('chevron-down') }}
   </button>
   <div class="map-tool-group map-tool-group--more">
-    <button type="button" class="map-tool-btn active" data-tool="select" title="Select / drag pins (V)">{{ icon('cursor') }}</button>
+    <button type="button" class="map-tool-btn active" data-tool="select" data-label="Select" title="Select / drag pins (V)">{{ icon('cursor') }}</button>
 
     <div class="tool-flyout" id="shapes-flyout" data-flyout-group="shapes">
-      <button type="button" class="map-tool-btn flyout-trigger" data-flyout-trigger title="Shape tools">
+      <button type="button" class="map-tool-btn flyout-trigger" data-flyout-trigger title="Shape tools" data-label="Draw">
         {{ icon('shapes-group') }}
       </button>
       <div class="tool-flyout-menu"><div class="tool-flyout-menu-inner">
@@ -72,7 +72,7 @@
     </div>
 
     <div class="tool-flyout" id="pins-flyout" data-flyout-group="pins">
-      <button type="button" class="map-tool-btn flyout-trigger" data-flyout-trigger title="Marker pins">
+      <button type="button" class="map-tool-btn flyout-trigger" data-flyout-trigger title="Marker pins" data-label="Markers">
         {{ icon('flag') }}
       </button>
       <div class="tool-flyout-menu"><div class="tool-flyout-menu-inner">
@@ -93,7 +93,7 @@
 
     {% if g.is_dm %}
     <div class="tool-flyout" id="characters-flyout" data-flyout-group="characters">
-      <button type="button" class="map-tool-btn flyout-trigger" id="characters-trigger" data-flyout-trigger title="Place characters on the map">
+      <button type="button" class="map-tool-btn flyout-trigger" id="characters-trigger" data-flyout-trigger title="Place characters on the map" data-label="Tokens">
         {{ icon('user') }}
       </button>
       <div class="tool-flyout-menu"><div class="tool-flyout-menu-inner roster-menu">
@@ -104,10 +104,10 @@
     </div>
     {% endif %}
 
-    <button type="button" class="map-tool-btn" data-tool="eraser" title="Eraser: click a shape or pin to delete it (E)">{{ icon('eraser') }}</button>
+    <button type="button" class="map-tool-btn" data-tool="eraser" data-label="Eraser" title="Eraser: click a shape or pin to delete it (E)">{{ icon('eraser') }}</button>
     {% if g.is_dm %}
     <div class="tool-flyout" id="fog-flyout" data-flyout-group="fog">
-      <button type="button" class="map-tool-btn flyout-trigger" data-flyout-trigger title="Fog of war">
+      <button type="button" class="map-tool-btn flyout-trigger" data-flyout-trigger title="Fog of war" data-label="Fog">
         {{ icon('cloud-plus') }}
       </button>
       <div class="tool-flyout-menu"><div class="tool-flyout-menu-inner">
@@ -151,22 +151,23 @@
   </div>
 
   <div class="map-tool-group map-tool-group--more">
-    <button type="button" class="btn-icon btn-icon-danger" id="clear-drawings-btn" title="Clear all drawings" aria-label="Clear all drawings">{{ icon('trash-2') }}</button>
+    <button type="button" class="btn-icon btn-icon-danger" id="clear-drawings-btn" data-label="Clear" title="Clear all drawings" aria-label="Clear all drawings">{{ icon('trash-2') }}</button>
   </div>
 
   <div class="map-tool-group map-tool-group--more">
-    <button type="button" class="btn-icon" id="grid-settings-btn" title="Grid &amp; canvas settings">{{ icon('settings') }}</button>
-    {% if g.is_dm %}<button type="button" class="btn-icon new-hidden-toggle" id="new-hidden-toggle" aria-pressed="false" title="New drawings and tokens are visible to players. Click to start them hidden">{{ icon('eye-off') }}</button>{% endif %}
+    <button type="button" class="btn-icon" id="grid-settings-btn" data-label="Grid" title="Grid &amp; canvas settings">{{ icon('settings') }}</button>
+    {% if g.is_dm %}<button type="button" class="btn-icon new-hidden-toggle" id="new-hidden-toggle" data-label="Hidden" aria-pressed="false" title="New drawings and tokens are visible to players. Click to start them hidden">{{ icon('eye-off') }}</button>{% endif %}
   </div>
 
   <div class="map-tool-group map-tool-group-persistent">
-    <button type="button" class="map-tool-btn" data-tool="ruler" title="Measure: drag for a ruler, cone, sphere, line or cube, in squares and feet (Esc clears it)" aria-label="Measure">{{ icon('ruler') }}</button>
+    <button type="button" class="map-tool-btn" data-tool="ruler" data-label="Measure" title="Measure: drag for a ruler, cone, sphere, line or cube, in squares and feet (Esc clears it)" aria-label="Measure">{{ icon('ruler') }}</button>
     <div class="measure-picker" id="measure-picker" hidden role="group" aria-label="What to measure">
       <button type="button" class="measure-kind" data-measure-kind="ruler" aria-pressed="true" title="Ruler: a straight distance">Ruler</button>
       <button type="button" class="measure-kind" data-measure-kind="cone" aria-pressed="false" title="Cone: as wide at the end as it is long">Cone</button>
       <button type="button" class="measure-kind" data-measure-kind="sphere" aria-pressed="false" title="Sphere: drag out from the centre to the radius">Sphere</button>
       <button type="button" class="measure-kind" data-measure-kind="line" aria-pressed="false" title="Line: one square wide">Line</button>
       <button type="button" class="measure-kind" data-measure-kind="cube" aria-pressed="false" title="Cube: grows from its corner">Cube</button>
+      <button type="button" class="btn-icon measure-close" id="measure-close" title="Stop measuring" aria-label="Stop measuring">{{ icon('x') }}</button>
       <label class="measure-share" title="Everyone looking at this map sees what you measure; templates fade after a few seconds"><input type="checkbox" id="measure-share" checked> Show to table</label>
     </div>
     <button type="button" class="btn btn-ghost btn-sm" id="zoom-reset-btn" title="Reset zoom to 100%">Reset zoom</button>

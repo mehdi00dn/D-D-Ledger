@@ -1615,13 +1615,14 @@ def test_phone_map_toolbar_is_a_bottom_dock_that_tucks_away_sideways(pw, shared_
     assert abs(box['x'] - 12) < 2 and box['x'] + box['width'] < fab0['x'] and abs(fab0['x'] + fab0['width'] - (390 - 12)) < 2, (box, fab0)
     assert abs((box['y'] + box['height'] / 2) - (fab0['y'] + fab0['height'] / 2)) < 3, (box, fab0)
     redo = page.locator('#redo-btn').bounding_box(); zr = page.locator('#zoom-reset-btn').bounding_box()
-    rl = page.locator('[data-tool="ruler"]').bounding_box()                                            # the Ruler sits between Redo and Reset Zoom
-    assert rl['x'] - (redo['x'] + redo['width']) < 40 and zr['x'] - (rl['x'] + rl['width']) < 40, (redo, rl, zr)      # no empty gap before Reset Zoom
+    assert page.locator('[data-tool="ruler"]').is_hidden() and zr['x'] > redo['x']                      # Measure lives in the tools tray on a phone
     page.locator('#map-toolbar-toggle').tap(); page.wait_for_timeout(500)
     tray = page.locator('[data-tool="eraser"]').bounding_box()
     assert tray['y'] < tb.bounding_box()['y'] + tb.bounding_box()['height'] and tb.bounding_box()['y'] + tb.bounding_box()['height'] <= nav['y'] + 1
     xs = [page.locator(sel).bounding_box() for sel in ('[data-tool="select"]', '#shapes-flyout [data-flyout-trigger]', '#fog-flyout [data-flyout-trigger]')]
-    assert len({round(b['y']) for b in xs}) == 1 and abs(xs[0]['width'] - xs[1]['width']) < 1, xs        # one even row of tools
+    assert len({round(b['y']) for b in xs[:2]}) == 1 and abs(xs[0]['width'] - xs[1]['width']) < 1, xs    # an even grid of tools
+    expect_ruler = page.locator('.map-tool-group--more [data-tool="ruler"]')
+    assert expect_ruler.is_visible()
     assert page.locator('#clear-drawings-btn').bounding_box()['y'] > xs[0]['y'] + xs[0]['height']        # map actions on their own row below
     page.locator('#shapes-flyout [data-flyout-trigger]').tap(); page.wait_for_timeout(300)
     menu = page.locator('#shapes-flyout .tool-flyout-menu').bounding_box()

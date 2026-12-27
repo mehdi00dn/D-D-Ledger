@@ -55,6 +55,22 @@
       }
     }
     syncDock();
+    // On an upright phone Measure sits with the other tools.  A Player on a locked map keeps it outside: the tools are hidden for them.
+    var upright = window.matchMedia('(max-width: 640px) and (orientation: portrait)');
+    var ruler = tb.querySelector('[data-tool="ruler"]');
+    var tools = tb.querySelector('.map-tool-group--more');
+    var area = document.getElementById('map-content-area');
+    if (ruler && tools && area) {
+      var home = document.createComment('measure');
+      ruler.parentNode.insertBefore(home, ruler);
+      var placeRuler = function () {
+        if (upright.matches && !area.classList.contains('map-readonly')) { if (ruler.parentNode !== tools) tools.appendChild(ruler); }
+        else if (ruler.previousSibling !== home) home.parentNode.insertBefore(ruler, home.nextSibling);
+      };
+      placeRuler();
+      if (upright.addEventListener) upright.addEventListener('change', placeRuler);
+      new MutationObserver(placeRuler).observe(area, { attributes: true, attributeFilter: ['class'] });
+    }
     if (sidewaysTools.addEventListener) sidewaysTools.addEventListener('change', syncDock);
     toggle.addEventListener('click', function () {
       if (sidewaysTools.matches) setTucked(!tb.classList.contains('is-tucked'));

@@ -2558,7 +2558,7 @@ body.page-leaving .content {
 /* With pictures beside the map the canvas is bigger than the map: script sets its place and size (as a share of the map) and this takes it out of the flow. */
 #map-canvas.on-world { position: absolute; max-inline-size: none; }
 /* A picture on the canvas only has a position, a size, a turn and a remove button. */
-.pin-action-bubble.is-picture #shape-hide-btn, .pin-action-bubble.is-picture #shape-attach-btn, .pin-action-bubble.is-picture #shape-lock-btn, .pin-action-bubble.is-picture #shape-angle-toggle { display: none; }
+.pin-action-bubble.is-picture #shape-hide-btn, .pin-action-bubble.is-picture #shape-attach-btn, .pin-action-bubble.is-picture #shape-angle-toggle { display: none; }
 /* Fog of war: sits above the map picture AND the tokens. Both children are cut to the fog mask. */
 .map-fog-layer { position: absolute; inset: 0; z-index: 5; pointer-events: none; overflow: hidden; }
 .map-fog-layer[hidden] { display: none; }
@@ -6508,3 +6508,34 @@ button.slot-pip:disabled { cursor: default; opacity: .6; }
 .peek-section .atk-type { text-transform: none; }
 .peek-slots-status { margin: 6px 0 0; min-block-size: 1em; font-size: var(--fs-sm); color: var(--blood-ink); }
 .peek-slots-status:empty { display: none; }
+
+/* ---------- A held token lifts, then settles onto its square (same feel as the landing page map) ---------- */
+.map-pin.is-drag { z-index: 7; cursor: grabbing; }
+.map-pin.is-drag .map-pin-visual { scale: 1.14; box-shadow: 0 14px 18px -6px rgba(0, 0, 0, 0.75); }
+@media (prefers-reduced-motion: no-preference) {
+  .map-pin-visual { transition: scale 160ms cubic-bezier(0.23, 1, 0.32, 1), box-shadow 160ms ease; }
+  .map-pin.is-settling { transition: left 150ms cubic-bezier(0.23, 1, 0.32, 1), top 150ms cubic-bezier(0.23, 1, 0.32, 1); }
+}
+
+/* ---------- Measure choices: above the dock, never over the tools ---------- */
+.measure-picker .measure-close { inline-size: 32px; block-size: 32px; min-inline-size: 32px; min-block-size: 32px; }
+@media (max-width: 1024px), (pointer: coarse) and (max-width: 1400px), (max-height: 500px) and (orientation: landscape) {
+  .map-toolbar .measure-picker { position: absolute; inset: auto 0 calc(100% + 8px) 0; margin-inline: auto; transform: none; max-inline-size: 520px; }
+  .map-toolbar .measure-kind { min-block-size: 36px; }
+}
+
+/* ---------- Upright phone: the tools tray is a grid of labelled tiles ---------- */
+.map-tool-btn[data-label]::after, .btn-icon[data-label]::after { content: none; }
+@media (max-width: 640px) and (orientation: portrait) {
+  .map-toolbar.is-open .map-tool-group--more, .map-toolbar.is-open .map-tool-group--more:first-of-type { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; padding: 2px; border: 0; }
+  .map-toolbar.is-open .map-tool-group--more ~ .map-tool-group--more { flex: 1 1 0; min-width: 0; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); margin-block-end: 6px; }
+  .map-toolbar.is-open .map-tool-group--more ~ .map-tool-group--more ~ .map-tool-group--more { flex: 0 0 calc(50% - 4px); }
+  .map-toolbar.is-open .map-tool-group--more > .tool-flyout { display: grid; }
+  .map-toolbar.is-open .map-tool-group--more > .map-tool-btn,
+  .map-toolbar.is-open .map-tool-group--more > .tool-flyout > .flyout-trigger,
+  .map-toolbar.is-open .map-tool-group--more > .btn-icon { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; width: 100%; height: 54px; min-width: 0; min-height: 54px; padding: 0; }
+  .map-toolbar.is-open .map-tool-group--more > [data-label]::after,
+  .map-toolbar.is-open .map-tool-group--more > .tool-flyout > [data-label]::after { content: attr(data-label); position: static; inset: auto; font: 600 11px/1 var(--font-body, inherit); }
+}
+/* the first-visit hint would sit under the measure choices */
+body:has(#measure-picker:not([hidden])) #nav-hint { visibility: hidden; }

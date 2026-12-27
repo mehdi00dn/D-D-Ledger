@@ -165,3 +165,26 @@ def test_ruler_still_draws_when_zoomed_in_on_a_sharp_phone_screen(pw, shared_ser
     assert page.locator('#ruler-readout').text_content()
     assert not errors, errors
     ctx.close()
+
+
+def test_measure_closes_from_its_own_button_and_the_close_cross(pw, shared_server):
+    base, dm, api, mid, ctx = _map(pw, shared_server, 'Touch measure close')
+    page = ctx.new_page(); errors = _open(page, base, api)
+    picker = page.locator('#measure-picker'); toggle = page.locator('#map-toolbar-toggle')
+    for close in (None, '#measure-close'):
+        toggle.click(); page.wait_for_timeout(300)
+        page.locator('#map-toolbar [data-tool="ruler"]').click(); page.wait_for_timeout(300)
+        expect(picker).to_be_visible()
+        bar = page.locator('#map-toolbar').bounding_box(); box = picker.bounding_box()
+        assert box['y'] + box['height'] <= bar['y'], (box, bar)                 # above the dock, not over the tools
+        if close:
+            page.locator(close).click()
+        else:
+            toggle.click(); page.wait_for_timeout(300)
+            page.locator('#map-toolbar [data-tool="ruler"]').click()
+        expect(picker).to_be_hidden()
+        page.wait_for_timeout(300)
+        if toggle.get_attribute('aria-expanded') == 'true':
+            toggle.click()
+    assert not errors, errors
+    ctx.close()

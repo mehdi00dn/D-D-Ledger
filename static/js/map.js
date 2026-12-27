@@ -862,7 +862,9 @@
     ctx.restore();
   }
 
-  function lockIconRadius() { return Math.max(15, naturalWidth / 55); }
+  function lockIconRadius() {                                   // never smaller than a fingertip can hit on screen
+    return Math.max(15, naturalWidth / 55, 18 * naturalWidth / (pinLayer.getBoundingClientRect().width || naturalWidth));
+  }
 
   function drawLockHoverIcon() {
     if (hoveredLockedShapeId == null) return;
@@ -927,7 +929,7 @@
   async function loadDrawings() {
     const res = await fetch(`/campaigns/${window.CAMPAIGN_ID}/api/maps/${mapId}/drawings`);
     drawings = await res.json();
-    drawings.forEach((d) => { if (isPicture(d)) { d.locked = false; d.dm_only = false; d.attached_pin_id = null; } });      // pictures cannot be locked, hidden or attached
+    drawings.forEach((d) => { if (isPicture(d)) { d.dm_only = false; d.attached_pin_id = null; } });      // pictures can be locked, but not hidden or attached
     redraw();
     if (!viewFitted) { viewFitted = true; fitView(); }
   }
@@ -2079,6 +2081,7 @@
 
   document.querySelectorAll('.map-tool-btn[data-tool]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (btn.dataset.tool === 'ruler' && currentTool === 'ruler') { closeMeasure(); return; }
       document.querySelectorAll('.map-tool-btn[data-tool]').forEach((b) => b.classList.remove('active'));
       btn.classList.add('active');
       currentTool = btn.dataset.tool;
@@ -2113,6 +2116,10 @@
       updateStylePanelVisibility();
     });
   });
+
+  function closeMeasure() { document.querySelector('.map-tool-btn[data-tool="select"]').click(); }
+  const measureClose = document.getElementById('measure-close');
+  if (measureClose) measureClose.addEventListener('click', closeMeasure);
 
   document.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -2532,7 +2539,7 @@
       }
       const multiKey = e.ctrlKey || e.metaKey;
       for (const cand of topFirst()) {
-        if (cand.locked && !isPicture(cand)) continue;
+        if (cand.locked) continue;
         if (hitTestShape(cand, pos)) {
           if (multiKey) {
             toggleShapeSelection(cand.id);
@@ -2549,7 +2556,7 @@
 
     if (currentTool === 'eraser') {
       for (const cand of topFirst()) {
-        if (cand.locked && !isPicture(cand)) continue;
+        if (cand.locked) continue;
         if (hitTestShape(cand, pos)) { deleteShape(cand); return; }
       }
       return;
@@ -2764,10 +2771,12 @@
       const pin = pins.find((p) => p.id === activeDrag.pin.id);
       if (!pin) return;
       const dx = pos.x - activeDrag.startPos.x, dy = pos.y - activeDrag.startPos.y;
-      if (Math.hypot(dx, dy) > 3) activeDrag.moved = true;
-      const snapped = snapPointToGridCenter(activeDrag.startX + dx, activeDrag.startY + dy);
-      pin.x = snapped.x;
-      pin.y = snapped.y;
+      if (!activeDrag.moved && Math.hypot(dx, dy) <= 3) return;
+      activeDrag.moved = true;
+      activeDrag.el.classList.remove('is-settling');
+      activeDrag.el.classList.add('is-drag');
+      pin.x = activeDrag.startX + dx;
+      pin.y = activeDrag.startY + dy;
       applyPinStyle(pin, activeDrag.el);
       if (selectedPinId === pin.id) positionPinBubble(pin.id);
       shiftAttached(pin.id, pin.x - activeDrag.lastX, pin.y - activeDrag.lastY);          // attached shapes travel with the token
@@ -2844,7 +2853,15 @@
       if (drag.type === 'move-pin') {
         const pin = pins.find((p) => p.id === drag.pin.id);
         const wasClick = !drag.moved;
+        drag.el.classList.remove('is-drag');
         if (pin && drag.moved) {
+          drag.el.classList.add('is-settling');
+          setTimeout(() => drag.el.classList.remove('is-settling'), 220);
+          const snapped = snapPointToGridCenter(pin.x, pin.y);
+          pin.x = snapped.x; pin.y = snapped.y;
+          applyPinStyle(pin, drag.el);
+          if (selectedPinId === pin.id) positionPinBubble(pin.id);
+          shiftAttached(pin.id, pin.x - drag.lastX, pin.y - drag.lastY);
           const before = { x: drag.startX, y: drag.startY };
           const after = { x: pin.x, y: pin.y };
           pushCommand(makePinTransformCommand(pin, before, after));
