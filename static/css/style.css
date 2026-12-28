@@ -6595,3 +6595,9 @@ body:has(#measure-picker:not([hidden])) #nav-hint { visibility: hidden; }
 .class-grid .chip-option .class-icon, .class-grid .chip-option .class-icon svg { width: 40px; height: 40px; }
 .class-grid .chip-option input:checked + span::after { content: "\2713"; position: absolute; inset: 6px 6px auto auto; width: 18px; height: 18px; border-radius: 50%; background: var(--brass); color: var(--ink-on-brass); font-size: 12px; font-weight: 700; line-height: 18px; text-align: center; }
 @media (max-width: 640px) { #account-form .form-row > .field { flex: 1 1 100%; } #account-form .form-row { flex-wrap: wrap; display: flex; } }
+
+/* ---------- The compendium's Book list ---------- */
+.book-pick { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; min-inline-size: 0; }
+.book-pick > span { flex: none; font-size: var(--fs-sm); opacity: 0.8; }
+.book-pick > select { flex: 1; min-inline-size: 0; max-inline-size: 320px; }
+.page-actions .book-pick { margin: 0; }

@@ -1,5 +1,6 @@
 {#- DL-180 part 30: inside a campaign this is a campaign page (the sidebar shell); outside one it is a site page (the home page's look). -#}
 {% extends "base.html" if g.campaign_id else "site_base.html" %}
+{% from "_books.html" import book_select with context %}
 {% from "_icons.html" import icon, class_icon %}
 {% set active_page = 'library' if library else 'characters' %}
 {% set spell_ords = ['Cantrip', '1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th', '9th'] %}
@@ -52,6 +53,7 @@
   {% if not character and not library %}
   <section class="cf-card o-paper cd-picker" data-monster-picker data-base="{{ url_for('reference_view')|replace('/reference', '') }}/api/reference/" aria-labelledby="cf-monster">
     <h2 class="cf-title" id="cf-monster">Start from a monster</h2>
+    {{ book_select('monsters') }}
     <div class="ref-search">{{ icon('search') }}<input type="search" data-ref-query placeholder="Search the monster manual (e.g. goblin, owlbear, young red dragon)…" aria-label="Search the monster manual" autocomplete="off"></div>
     <ul class="ref-list ref-list--inline" data-ref-list hidden></ul>
     <p class="hint-text" data-monster-status>Pick one to fill in the stats below and keep its stat block in the notes.</p>
@@ -290,8 +292,11 @@
         <div class="spl-book-bar">
           <div class="ref-search">{{ icon('search') }}<input type="search" data-spellbook-query placeholder="Search spells" aria-label="Search the spell book"></div>
           <div class="segmented-switch ref-edition" role="group" aria-label="Rulebook">
-            {% for key in srd_editions|sort(reverse=true) %}<button type="button" data-spellbook-edition="{{ key }}" class="{{ 'active' if key == srd_default_edition else '' }}" aria-pressed="{{ 'true' if key == srd_default_edition else 'false' }}">{{ key }}</button>{% endfor %}
+            {% for key, ed in srd_editions.items()|sort(reverse=true) if not ed.book %}<button type="button" data-spellbook-edition="{{ key }}" class="{{ 'active' if key == srd_default_edition else '' }}" aria-pressed="{{ 'true' if key == srd_default_edition else 'false' }}">{{ key }}</button>{% endfor %}
           </div>
+          <label class="book-pick"><span>Book</span>
+            <select data-spellbook-book><option value="">Rulebooks above</option>{% for key, name in srd_books_with('spells') if srd_editions[key].book %}<option value="{{ key }}">{{ name }}</option>{% endfor %}</select>
+          </label>
         </div>
         <ul class="ref-list ref-list--inline" data-spellbook-list></ul>
         <p class="hint-text" data-spellbook-status role="status">Pick a spell to add it to the list with its level, range and a first guess at its damage.</p>

@@ -1,0 +1,6 @@
+{# The list of rulebooks and books that have this kind of entry; each book is its own choice. #}
+{% macro book_select(kind, label='Book') -%}
+<label class="book-pick"><span>{{ label }}</span>
+  <select data-ref-book>{% for key, name in srd_books_with(kind) %}<option value="{{ key }}"{% if key == srd_default_edition %} selected{% endif %}>{{ name }}</option>{% endfor %}</select>
+</label>
+{%- endmacro %}

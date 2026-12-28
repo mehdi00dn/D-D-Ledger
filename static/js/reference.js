@@ -35,10 +35,12 @@
     return data;
   }
 
+  const editionQuery = (edition) => (edition ? `&edition=${encodeURIComponent(edition)}` : '');
+
   // A result list bound to one kind. onPick(entry) is called with the clicked {id, name, sub}.
   function bindSearch(opts) {
     const { base, input, list, onPick } = opts;
-    const edition = opts.edition ? `&edition=${opts.edition}` : '';
+    const book = opts.book;                                    // a <select> of rulebooks and books beside the search box
     let kind = opts.kind;
     let seq = 0;
 
@@ -46,7 +48,7 @@
       const mine = ++seq;
       list.replaceChildren(el('li', 'ref-empty', 'Loading…'));
       try {
-        const rows = await getJson(`${base}search?kind=${kind}&q=${encodeURIComponent(input.value.trim())}${edition}`);
+        const rows = await getJson(`${base}search?kind=${kind}&q=${encodeURIComponent(input.value.trim())}${editionQuery(book ? book.value : opts.edition)}`);
         if (mine !== seq) return;
         list.replaceChildren();
         if (!rows.length) list.append(el('li', 'ref-empty', 'No matches.'));
@@ -179,8 +181,10 @@
     const detail = page.querySelector('[data-ref-detail]');
     const tabs = page.querySelectorAll('.ref-tab');
     const input = page.querySelector('[data-ref-query]');
-    let kind = 'spells';
+    let kind = (page.querySelector('.ref-tab.is-active') || tabs[0]).dataset.kind;
     const edition = page.dataset.edition || '';
+    const bookList = document.querySelector('[data-ref-page-book]');
+    if (bookList) bookList.addEventListener('change', () => { if (bookList.value) location.search = `?edition=${encodeURIComponent(bookList.value)}`; });
     // On a phone the result list only shows while the search box is in use: it would otherwise push the entry far down the page.
     const card = page.querySelector('.ref-list-card');
     const phone = window.matchMedia('(max-width: 860px)');
@@ -277,17 +281,19 @@
       status.classList.remove('ref-error');
     }
 
+    const formBook = picker.querySelector('[data-ref-book]');
     const monsterSearch = bindSearch({
-      base: picker.dataset.base, kind: 'monsters',
+      base: picker.dataset.base, kind: 'monsters', book: formBook,
       input: picker.querySelector('[data-ref-query]'), list: picker.querySelector('[data-ref-list]'),
       onPick: async (row) => {
         status.textContent = 'Loading…';
         try {
-          const d = await getJson(`${picker.dataset.base}entry?kind=monsters&ref=${encodeURIComponent(row.id)}`);
+          const d = await getJson(`${picker.dataset.base}entry?kind=monsters&ref=${encodeURIComponent(row.id)}${editionQuery(formBook && formBook.value)}`);
           fill(d.prefill, d.notes, d.title);
         } catch (e) { status.textContent = e.message; status.classList.add('ref-error'); }
       },
     });
+    if (formBook) formBook.addEventListener('change', () => { picker.querySelector('[data-ref-list]').hidden = false; monsterSearch.run(); });
     picker.querySelector('[data-ref-query]').addEventListener('focus', () => {
       picker.querySelector('[data-ref-list]').hidden = false;
       monsterSearch.run();
@@ -300,19 +306,21 @@
     const status = battleBox.querySelector('[data-monster-status]');
     const countIn = battleBox.querySelector('[data-monster-count]');
     const hpIn = battleBox.querySelector('[data-monster-hp]');
+    const battleBook = battleBox.querySelector('[data-ref-book]');
     const search = bindSearch({
-      base: battleBox.dataset.base, kind: 'monsters',
+      base: battleBox.dataset.base, kind: 'monsters', book: battleBook,
       input: battleBox.querySelector('[data-ref-query]'), list: battleBox.querySelector('[data-ref-list]'),
       onPick: async (row) => {
         const n = Math.max(1, Math.min(12, parseInt(countIn.value, 10) || 1));
         status.classList.remove('ref-error'); status.textContent = 'Adding…';
         try {
-          const rows = await addMonsterToBattle(row.id, n, hpIn.value);
+          const rows = await addMonsterToBattle(row.id, n, hpIn.value, battleBook && battleBook.value);
           document.dispatchEvent(new CustomEvent('battle:participants', { detail: rows }));
           status.textContent = `Added ${n > 1 ? n + ' x ' : ''}${row.name} to the battle.`;
         } catch (e) { status.textContent = e.message; status.classList.add('ref-error'); }
       },
     });
+    if (battleBook) battleBook.addEventListener('change', () => search.run());
     battleBox.addEventListener('toggle', () => { if (battleBox.open) search.run(); });
   }
 }());

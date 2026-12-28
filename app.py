@@ -34,6 +34,7 @@ from flask import Response
 from flask.sessions import SecureCookieSessionInterface
 import images
 import fog
+import books
 import dnd5e
 import srd
 import importer
@@ -1223,10 +1224,10 @@ def confirm_email_resend():
     return redirect(url_for('confirm_email', **args))
 
 
-def _legal_page(template):
+def _legal_page(template, **extra):
     """The public legal pages (privacy, terms, cookies).  The contact line appears once PRIVACY_CONTACT (an email address) is set."""
     contact = os.environ.get('PRIVACY_CONTACT', '').strip()
-    return render_template(template, contact=contact if '@' in contact and ' ' not in contact and len(contact) < 255 else '')
+    return render_template(template, contact=contact if '@' in contact and ' ' not in contact and len(contact) < 255 else '', **extra)
 
 
 @app.route('/privacy')
@@ -1238,7 +1239,12 @@ def privacy():
 @app.route('/about')
 def about():
     """DL-25: what Oaken is, public."""
-    return _legal_page('about.html')
+    db = get_db()
+    listed = db.execute("SELECT name, publisher, notice FROM compendium_sources WHERE key IN (%s) ORDER BY name" % ','.join('?' * len(books.BOOKS)),
+                        list(books.BOOKS)).fetchall()
+    licences = db.execute("SELECT name, body FROM compendium_licenses WHERE key = ?", ('ogl-10a',)).fetchall()
+    db.close()
+    return _legal_page('about.html', books=listed, licences=licences)
 
 
 @app.route('/contact')
@@ -3431,6 +3437,7 @@ app.jinja_env.globals['class_labels'] = {k: l for k, l, _d in CHARACTER_CLASSES}
 
 
 app.jinja_env.globals['sheet_abilities'] = dnd5e.ABILITIES
+app.jinja_env.globals['srd_books_with'] = srd.books_with
 app.jinja_env.globals['srd_editions'] = srd.EDITIONS                      # the spell book picker on the character form offers both rulebooks (DL-185)
 app.jinja_env.globals['srd_default_edition'] = srd.DEFAULT_EDITION
 app.jinja_env.globals['sheet_skills'] = [{'key': k, 'label': l, 'ability': dnd5e.ABILITY_SHORT[a]} for k, l, a in dnd5e.SKILLS]

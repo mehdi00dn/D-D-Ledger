@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_books.html" import book_select with context %}
 {% from "_icons.html" import icon %}
 {% set active_page = 'battle' %}
 {% block title %}Battle — Oaken{% endblock %}
@@ -99,6 +100,7 @@
       <details class="add-monster" data-battle-monsters data-base="{{ url_for('reference_view')|replace('/reference', '') }}/api/reference/">
         <summary>{{ icon('swords') }} <span>Add from the monster manual</span></summary>
         <div class="add-monster-opts">
+          {{ book_select('monsters') }}
           <label>How many <input type="number" data-monster-count min="1" max="12" value="1" inputmode="numeric"></label>
           <label>Hit points <select data-monster-hp><option value="average">Average</option><option value="rolled">Rolled</option></select></label>
         </div>

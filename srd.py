@@ -12,6 +12,7 @@ from html import escape
 
 import requests
 
+import books
 import dnd5e
 
 VERSION = DEFAULT_EDITION = '2024'
@@ -51,6 +52,16 @@ EDITIONS = {
     '2024': {'kinds': KINDS, 'species_tab': 'Species', 'label': '2024 rules', 'srd': 'System Reference Document 5.2.1'},
     '2014': {'kinds': KINDS_2014, 'species_tab': 'Races', 'label': '2014 rules', 'srd': 'System Reference Document 5.1'},
 }
+
+
+# Third-party books (books.py) sit beside the two rulebooks, each one kept apart.
+EDITIONS.update({key: {'kinds': {k: [k] for k in kinds}, 'species_tab': 'Species', 'label': name, 'srd': name, 'book': True,
+                       'publisher': publisher, 'license': licence} for key, (name, publisher, licence, kinds) in books.BOOKS.items()})
+
+
+def books_with(kind):
+    """(value, label) of everything that has a list of this kind, rulebooks first."""
+    return [(key, ed['label'] if ed.get('book') else f'SRD {ed["label"]}') for key, ed in EDITIONS.items() if kind in ed['kinds']]
 
 
 def edition_of(value):
@@ -116,6 +127,16 @@ def search(kind, query='', limit=MAX_RESULTS, edition=DEFAULT_EDITION):
         raise SrdError('bad request')
     q = (query or '').strip().lower()[:60]
     out = []
+    if EDITIONS[ed].get('book'):
+        for index, name, rank in books.rows(ed, kind, q):
+            entry = {'id': f'{kind}/{index}', 'name': name}
+            if kind == 'spells' and rank is not None:
+                entry['sub'] = 'Cantrip' if rank == 0 else f'Level {int(rank)}'
+            elif kind == 'monsters' and rank is not None:
+                entry['sub'] = f'CR {_cr(float(rank))}'
+            out.append((0 if name.lower().startswith(q) else 1, name.lower(), entry))
+        out.sort(key=lambda t: (t[0], t[1]))
+        return [e for _a, _b, e in out[:limit if q else 600]]          # a whole book can be browsed
     for coll in kinds[kind]:
         try:
             data = _get_json('/' + coll, ed)
@@ -517,6 +538,15 @@ def detail(kind, ref, edition=DEFAULT_EDITION):
     coll, index = ref.split('/', 1)
     if coll not in kinds[kind] or not valid_index(index):
         raise SrdError('bad request')
+    if EDITIONS[ed].get('book'):
+        record = books.entry(ed, kind, index)
+        if not record:
+            raise SrdError('not found')
+        if kind == 'spells':
+            return _spell(books.spell(record))
+        if kind == 'monsters':
+            return _monster(books.monster(record))
+        return books.card(kind, record)
     d = _get_json(f'/{coll}/{index}', ed)
     if not isinstance(d, dict) or not d.get('name'):
         raise SrdError('not found')
@@ -550,6 +580,10 @@ def detail(kind, ref, edition=DEFAULT_EDITION):
         return _feat(d)
     if kind == 'rules':
         return _rule(coll, d)
+    return _monster(d)
+
+
+def _monster(d):
     return {'title': d['name'], 'subtitle': ' '.join(x for x in (d.get('size'), d.get('type')) if x),
             'facts': [('Challenge', _cr(d.get('challenge_rating', 0))), ('Armor Class', str(_monster_prefill(d)['armor_class'])),
                       ('Hit Points', str(d.get('hit_points', ''))), ('Speed', ', '.join(f'{k} {v}' for k, v in (d.get('speed') or {}).items()))],

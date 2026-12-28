@@ -165,9 +165,24 @@
 
   query.addEventListener('input', function () { clearTimeout(timer); timer = setTimeout(search, 180); });
   query.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') ev.preventDefault(); });    // Enter must not save the whole form
+  var bookList = card.querySelector('[data-spellbook-book]');
+  var rulebook = edition;
+  var press = function (chosen) {
+    card.querySelectorAll('[data-spellbook-edition]').forEach(function (o) {
+      var on = o === chosen;
+      o.classList.toggle('active', on);
+      o.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  };
+  if (bookList) bookList.addEventListener('change', function () {      // a third-party book replaces the rulebook choice
+    edition = bookList.value || rulebook;
+    press(bookList.value ? null : card.querySelector('[data-spellbook-edition="' + rulebook + '"]'));
+    search();
+  });
   card.querySelectorAll('[data-spellbook-edition]').forEach(function (b) {
     b.addEventListener('click', function () {
-      edition = b.getAttribute('data-spellbook-edition');
+      edition = rulebook = b.getAttribute('data-spellbook-edition');
+      if (bookList) bookList.value = '';
       card.querySelectorAll('[data-spellbook-edition]').forEach(function (o) {
         var on = o === b;
         o.classList.toggle('active', on);

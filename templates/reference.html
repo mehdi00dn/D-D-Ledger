@@ -8,28 +8,27 @@
 <div class="page-header">
   <div>
     <h1 class="page-title">Compendium</h1>
-    <p class="page-sub">Spells, monsters, items, classes, {{ editions[edition].species_tab|lower }}, backgrounds, feats and the core rules from the {{ editions[edition].label }} of D&amp;D 5e.</p>
+    <p class="page-sub">Spells, monsters, items, classes, {{ editions[edition].species_tab|lower }}, backgrounds, feats and the core rules from {{ editions[edition].label if editions[edition].book else 'the ' ~ editions[edition].label ~ ' of D&amp;D 5e'|safe }}.</p>
   </div>
   <div class="page-actions toolbar">
     <div class="segmented-switch ref-edition" role="group" aria-label="Rulebook">
-      {% for key, ed in editions.items()|sort(reverse=true) %}
+      {% for key, ed in editions.items()|sort(reverse=true) if not ed.book %}
       <a href="?edition={{ key }}" class="{{ 'active' if key == edition else '' }}"{% if key == edition %} aria-current="true"{% endif %}>{{ key }}</a>
       {% endfor %}
     </div>
+    <label class="book-pick"><span>Book</span>
+      <select data-ref-page-book><option value="">{{ 'Choose a book' if not editions[edition].book else '' }}</option>
+        {% for key, ed in editions.items() if ed.book %}<option value="{{ key }}"{% if key == edition %} selected{% endif %}>{{ ed.label }}</option>{% endfor %}</select>
+    </label>
   </div>
 </div>
 
 <div class="ref" data-reference data-dm="{{ 1 if g.is_dm else 0 }}" data-base="{{ api_base }}" data-edition="{{ edition }}">
   <div class="ref-tabs" role="tablist">
-    <button type="button" class="ref-tab is-active" role="tab" data-kind="spells">Spells</button>
-    <button type="button" class="ref-tab" role="tab" data-kind="monsters">Monsters</button>
-    <button type="button" class="ref-tab" role="tab" data-kind="items">Items</button>
-    <button type="button" class="ref-tab" role="tab" data-kind="conditions">Conditions</button>
-    <button type="button" class="ref-tab" role="tab" data-kind="classes">Classes</button>
-    <button type="button" class="ref-tab" role="tab" data-kind="species">{{ editions[edition].species_tab }}</button>
-    <button type="button" class="ref-tab" role="tab" data-kind="backgrounds">Backgrounds</button>
-    <button type="button" class="ref-tab" role="tab" data-kind="feats">Feats</button>
-    <button type="button" class="ref-tab" role="tab" data-kind="rules">Rules</button>
+    {% set names = [('spells', 'Spells'), ('monsters', 'Monsters'), ('items', 'Items'), ('conditions', 'Conditions'), ('classes', 'Classes'), ('species', editions[edition].species_tab), ('backgrounds', 'Backgrounds'), ('feats', 'Feats'), ('rules', 'Rules')] %}
+    {% for kind, name in names if kind in editions[edition].kinds %}
+    <button type="button" class="ref-tab{{ ' is-active' if loop.first else '' }}" role="tab" data-kind="{{ kind }}">{{ name }}</button>
+    {% endfor %}
   </div>
   <div class="ref-body">
     <div class="cf-card o-paper ref-list-card">
@@ -40,7 +39,11 @@
       <p class="hint-text">Pick an entry to read it.</p>
     </article>
   </div>
+  {% if editions[edition].book %}
+  <p class="ref-credit">{{ editions[edition].label }} by {{ editions[edition].publisher }}, under the {{ editions[edition].license }}, from Open5e. <a href="{{ url_for('about') }}#books">Full notice</a></p>
+  {% else %}
   <p class="ref-credit">Rules text from the {{ editions[edition].srd }} by Wizards of the Coast LLC, under the <a href="https://creativecommons.org/licenses/by/4.0/legalcode" rel="noopener noreferrer" target="_blank">Creative Commons Attribution 4.0 International License</a>. <a href="{{ url_for('about') }}#credits">Full notice</a></p>
+  {% endif %}
 </div>
 {% endblock %}
 
