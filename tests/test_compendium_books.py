@@ -27,6 +27,13 @@ def test_a_books_monster_and_spell_read_like_srd_ones(monkeypatch):
     assert s['spell'] == {'name': 'Thunder Bolt', 'level': 0, 'damage': '1d8', 'damage_type': 'thunder', 'note': '30 feet · Action'}
 
 
+def test_the_menu_groups_every_book_once_and_says_what_it_holds():
+    listed = [key for _heading, group in books.menu() for key, _name, _info in group]
+    assert sorted(listed) == sorted(books.BOOKS) and set(books.COUNTS) == set(books.BOOKS)
+    assert all(set(books.COUNTS[k]) == set(books.BOOKS[k][3]) for k in books.BOOKS)
+    assert books.holds('tob') == '391 monsters' and [h for h, _ in books.menu('items')] == ['Magic items']
+
+
 def test_each_book_stays_its_own_choice():
     assert set(books.BOOKS) <= set(srd.EDITIONS)
     assert [k for k, _ in srd.books_with('items')] == ['2024', '2014', 'vom']

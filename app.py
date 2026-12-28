@@ -3437,6 +3437,7 @@ app.jinja_env.globals['class_labels'] = {k: l for k, l, _d in CHARACTER_CLASSES}
 
 
 app.jinja_env.globals['sheet_abilities'] = dnd5e.ABILITIES
+app.jinja_env.globals['srd_book_menu'] = books.menu
 app.jinja_env.globals['srd_books_with'] = srd.books_with
 app.jinja_env.globals['srd_editions'] = srd.EDITIONS                      # the spell book picker on the character form offers both rulebooks (DL-185)
 app.jinja_env.globals['srd_default_edition'] = srd.DEFAULT_EDITION

@@ -23,9 +23,37 @@ BOOKS = {
     'wz': ('Warlock Zine', 'Kobold Press', OGL, ('spells',)),
     'kp': ('Kobold Press Compilation', 'Kobold Press', OGL, ('spells',)),
     'bfrd': ('Black Flag SRD', 'Kobold Press', CC, ('monsters', 'classes')),
-    'tdcs': ("Tal'Dorei Campaign Setting", 'Green Ronin Publishing', OGL, ('monsters', 'classes', 'backgrounds', 'feats')),
     'open5e': ('Open5e Originals', 'Open5e', OGL, ('spells', 'classes', 'species', 'backgrounds')),
 }
+
+# What each book holds, as imported.  The books are fixed data, so the menus need no query to say this.
+COUNTS = {'tob': {'monsters': 391}, 'tob-2023': {'monsters': 408}, 'tob2': {'monsters': 383}, 'tob3': {'monsters': 397},
+          'ccdx': {'monsters': 356}, 'deepm': {'spells': 515}, 'deepmx': {'spells': 64}, 'vom': {'items': 1063},
+          'toh': {'spells': 91, 'classes': 76, 'species': 40, 'backgrounds': 19, 'feats': 13}, 'wz': {'spells': 43},
+          'kp': {'spells': 31}, 'bfrd': {'monsters': 360, 'classes': 33}, 'open5e': {'spells': 2, 'classes': 17, 'species': 1, 'backgrounds': 2}}
+
+# The menu's headings, by what a book is mostly for.
+GROUPS = (('Monsters', ('tob', 'tob-2023', 'tob2', 'tob3', 'ccdx', 'bfrd')), ('Spells', ('deepm', 'deepmx', 'wz', 'kp')),
+          ('Magic items', ('vom',)), ('Character options', ('toh', 'open5e')))
+
+_WORDS = {'monsters': ('monster', 'monsters'), 'spells': ('spell', 'spells'), 'items': ('magic item', 'magic items'),
+          'classes': ('class option', 'class options'), 'species': ('species', 'species'), 'backgrounds': ('background', 'backgrounds'),
+          'feats': ('feat', 'feats')}
+
+
+def holds(book):
+    """'391 monsters', '91 spells, 76 class options, ...'."""
+    return ', '.join(f'{n:,} {_WORDS[kind][n != 1]}' for kind, n in COUNTS[book].items())
+
+
+def menu(kind=None):
+    """[(heading, [(key, name, what it holds)])] of the books that have this kind (every book when None)."""
+    out = []
+    for heading, keys in GROUPS:
+        found = [(k, BOOKS[k][0], holds(k)) for k in keys if kind is None or kind in BOOKS[k][3]]
+        if found:
+            out.append((heading, found))
+    return out
 
 
 def rows(book, kind, query=''):

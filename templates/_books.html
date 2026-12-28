@@ -1,6 +1,10 @@
-{# The list of rulebooks and books that have this kind of entry; each book is its own choice. #}
+{# "Book" lists: grouped by what each book is for, saying what it holds.  static/js/book-menu.js draws the menu. #}
+{% macro book_groups(kind, selected='') -%}
+{% for heading, books in srd_book_menu(kind) %}<optgroup label="{{ heading }}">{% for key, name, info in books %}<option value="{{ key }}" data-info="{{ info }}"{% if key == selected %} selected{% endif %}>{{ name }}</option>{% endfor %}</optgroup>{% endfor %}
+{%- endmacro %}
 {% macro book_select(kind, label='Book') -%}
-<label class="book-pick"><span>{{ label }}</span>
-  <select data-ref-book>{% for key, name in srd_books_with(kind) %}<option value="{{ key }}"{% if key == srd_default_edition %} selected{% endif %}>{{ name }}</option>{% endfor %}</select>
-</label>
+<div class="book-pick"><span>{{ label }}</span>
+  <select data-ref-book aria-label="{{ label }}"><optgroup label="Core rules">{% for key, name in srd_books_with(kind) if not srd_editions[key].book %}<option value="{{ key }}"{% if key == srd_default_edition %} selected{% endif %}>{{ name }}</option>{% endfor %}</optgroup>{{ book_groups(kind) }}</select>
+</div>
+<script src="{{ url_for('static', filename='js/book-menu.js') }}" defer></script>
 {%- endmacro %}

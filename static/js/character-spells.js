@@ -182,7 +182,7 @@
   card.querySelectorAll('[data-spellbook-edition]').forEach(function (b) {
     b.addEventListener('click', function () {
       edition = rulebook = b.getAttribute('data-spellbook-edition');
-      if (bookList) bookList.value = '';
+      if (bookList) { bookList.value = ''; if (bookList.parentNode.sync) bookList.parentNode.sync(); }
       card.querySelectorAll('[data-spellbook-edition]').forEach(function (o) {
         var on = o === b;
         o.classList.toggle('active', on);

@@ -1,5 +1,6 @@
 {#- DL-180 part 30: inside a campaign this is a campaign page (the sidebar shell); outside one it is a site page (the home page's look). -#}
 {% extends "base.html" if g.campaign_id else "site_base.html" %}
+{% from "_books.html" import book_groups with context %}
 {% from "_icons.html" import icon %}
 {% set active_page = 'reference' %}
 {% block title %}Compendium — Oaken{% endblock %}
@@ -16,10 +17,10 @@
       <a href="?edition={{ key }}" class="{{ 'active' if key == edition else '' }}"{% if key == edition %} aria-current="true"{% endif %}>{{ key }}</a>
       {% endfor %}
     </div>
-    <label class="book-pick"><span>Book</span>
-      <select data-ref-page-book><option value="">{{ 'Choose a book' if not editions[edition].book else '' }}</option>
-        {% for key, ed in editions.items() if ed.book %}<option value="{{ key }}"{% if key == edition %} selected{% endif %}>{{ ed.label }}</option>{% endfor %}</select>
-    </label>
+    <div class="book-pick"><span>Book</span>
+      <select data-ref-page-book aria-label="Book">{% if not editions[edition].book %}<option value="" selected hidden>Choose a book</option>{% endif %}{{ book_groups(None, edition) }}</select>
+    </div>
+    <script src="{{ url_for('static', filename='js/book-menu.js') }}" defer></script>
   </div>
 </div>
 
