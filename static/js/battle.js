@@ -24,7 +24,7 @@
 
   function avatarMarkup(p) {
     if (p.is_temp_familiar) {
-      return `<img src="/static/icons/pins/${escapeHtml(p.familiar_icon_key || 'paw')}.svg" alt="${escapeHtml(p.char_name)}" class="familiar-avatar-icon">`;
+      return `<img src="/static/icons/pins/${escapeHtml(p.familiar_icon_key || 'paw')}.webp" alt="${escapeHtml(p.char_name)}" class="familiar-avatar-icon">`;
     }
     if (p.avatar_path) {
       return `<img src="/uploads/${escapeHtml(p.avatar_path)}" alt="${escapeHtml(p.char_name)}">`;

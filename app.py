@@ -8321,7 +8321,7 @@ def api_map_measure_clear(map_id):
 
 # Pins can be added by any Player while a map is unlocked, so everything they store must be a known value or plain
 # bounded text: it later reaches other members' browsers (the DM's included) through the map and battle screens.
-PIN_ICON_KEYS = frozenset(os.path.splitext(n)[0] for n in os.listdir(os.path.join(app.static_folder, 'icons', 'pins')) if n.endswith('.svg'))
+PIN_ICON_KEYS = frozenset(os.path.splitext(n)[0] for n in os.listdir(os.path.join(app.static_folder, 'icons', 'pins')) if n.endswith('.webp'))
 PIN_NAME_MAX = 80
 
 

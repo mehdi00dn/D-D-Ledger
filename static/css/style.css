@@ -1579,10 +1579,6 @@ body.page-leaving .content {
   width: 100%;
   height: 100%;
   object-fit: contain;
-  background: #ffffff;
-  padding: 15%;
-  box-sizing: border-box;
-  border-radius: 50%;
 }
 
 .battle-name-block { min-width: 130px; flex: 1 1 150px; }
@@ -2507,14 +2503,9 @@ body.page-leaving .content {
 .map-tool-btn.active { background: var(--brass); border-color: var(--brass); color: var(--ink-on-brass); }
 :root[data-theme="light"] .map-tool-btn.active { color: var(--on-brass); }
 .map-tool-svg-icon {
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  background: #ffffff;
-  padding: 3px;
-  box-sizing: border-box;
+  width: 28px;
+  height: 28px;
   object-fit: contain;
-  display: block;
 }
 
 .map-stage-wrap {
@@ -2636,7 +2627,7 @@ body.page-leaving .content {
   color: var(--brass-dim-ink);
 }
 .map-pin-avatar img { width: 100%; height: 100%; object-fit: cover; }
-.map-pin[data-pin-type="prop"] .map-pin-avatar { background: #ffffff; padding: 12%; box-sizing: border-box; }
+.map-pin[data-pin-type="prop"] .map-pin-avatar { background: transparent; }
 .map-pin[data-pin-type="prop"] .map-pin-avatar img { object-fit: contain; }
 .map-pin-label {
   position: absolute;
@@ -6629,3 +6620,6 @@ body:has(#measure-picker:not([hidden])) #nav-hint { visibility: hidden; }
   .account-layout .acct-enter { animation: acct-enter 220ms cubic-bezier(0.23, 1, 0.32, 1); }
   @keyframes acct-enter { from { opacity: 0; transform: translateY(8px); } }
 }
+
+/* the marker tokens are whole round coins: nothing behind them */
+.map-pin[data-pin-type="prop"] .map-pin-visual { background: transparent; }

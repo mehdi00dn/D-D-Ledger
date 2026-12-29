@@ -100,10 +100,11 @@
   const UNLOCK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M7 11h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z"/><path d="M8 11V7a4 4 0 0 1 7.75-1.5"/></svg>';
 
   const PROP_ICON_SRC = {
-    paw: '/static/icons/pins/paw.svg',
-    skull: '/static/icons/pins/skull.svg',
-    sword: '/static/icons/pins/sword.svg',
-    hand: '/static/icons/pins/hand.svg',
+    paw: '/static/icons/pins/paw.webp',
+    skull: '/static/icons/pins/skull.webp',
+    sword: '/static/icons/pins/sword.webp',
+    hand: '/static/icons/pins/hand.webp',
+    axe: '/static/icons/pins/axe.webp',
   };
   const USER_FALLBACK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 20c1.2-4 4-6 7.5-6s6.3 2 7.5 6"/></svg>';
 
@@ -998,7 +999,7 @@
   function bloodMarkup(state) {
     if (!BLOOD[state]) return '';
     const [drops, name] = BLOOD[state];
-    const inner = drops ? DROP_SVG.repeat(drops) : '<img src="/static/icons/pins/skull.svg" alt="">';
+    const inner = drops ? DROP_SVG.repeat(drops) : '<img src="/static/icons/pins/skull.webp" alt="">';
     return `<span class="pin-blood pin-blood--${drops}" role="img" aria-label="${name}" title="${name}">${inner}</span>`;
   }
 
