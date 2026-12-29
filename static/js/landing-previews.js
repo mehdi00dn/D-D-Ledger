@@ -641,16 +641,18 @@
     function say(msg) { if (readout) readout.textContent = msg; }
     function quiet() { if (hint) hint.classList.add('is-gone'); }
     function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
-    // On a narrow frame the CSS stands the map on end (a quarter turn clockwise).  Everything here stays in the map's own
-    // 22 x 11 squares; only the way to and from the screen turns.
+    // On a narrow frame the CSS stands the map on end (a quarter turn anticlockwise) and keeps its first 16 columns, where the
+    // camp is.  Everything here stays in the map's own squares; only the way to and from the screen turns.
     function upright() { return stage.offsetHeight > stage.offsetWidth; }
-    function screen(p) { return upright() ? { x: 1 - p.y / CH, y: p.x / CW } : { x: p.x / CW, y: p.y / CH }; }     // as fractions of the stage
+    var UP = 16;                                             // columns shown when upright
+    function wide() { return upright() ? UP : CW; }          // the right-hand limit of what can be reached
+    function screen(p) { return upright() ? { x: p.y / CH, y: (UP - p.x) / UP } : { x: p.x / CW, y: p.y / CH }; }     // as fractions of the stage
     function cells(e) {
       var r = stage.getBoundingClientRect();
-      if (upright()) return { x: clamp((e.clientY - r.top) / r.height * CW, 0, CW), y: clamp((1 - (e.clientX - r.left) / r.width) * CH, 0, CH) };
+      if (upright()) return { x: clamp((1 - (e.clientY - r.top) / r.height) * UP, 0, UP), y: clamp((e.clientX - r.left) / r.width * CH, 0, CH) };
       return { x: clamp((e.clientX - r.left) / r.width * CW, 0, CW), y: clamp((e.clientY - r.top) / r.height * CH, 0, CH) };
     }
-    function centre(p) { return { x: clamp(Math.floor(p.x) + 0.5, 0.5, CW - 0.5), y: clamp(Math.floor(p.y) + 0.5, 0.5, CH - 0.5) }; }
+    function centre(p) { return { x: clamp(Math.floor(p.x) + 0.5, 0.5, wide() - 0.5), y: clamp(Math.floor(p.y) + 0.5, 0.5, CH - 0.5) }; }
     function at(el, p) { var s = screen(p); el.style.left = (s.x * 100).toFixed(4) + '%'; el.style.top = (s.y * 100).toFixed(4) + '%'; }
     function reads(a, b) {                                   // the straight-line distance, in squares and feet, to one decimal place
       var len = Math.sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y));
@@ -870,7 +872,7 @@
           drag.moved = true;
           el.classList.add('is-drag');
         }
-        var p = cells(e), free = { x: clamp(p.x + drag.dx, 0.5, CW - 0.5), y: clamp(p.y + drag.dy, 0.5, CH - 0.5) };
+        var p = cells(e), free = { x: clamp(p.x + drag.dx, 0.5, wide() - 0.5), y: clamp(p.y + drag.dy, 0.5, CH - 0.5) };
         at(el, free);
         if (rangeTok === t && range) at(range, free);
         var to = centre(free);
@@ -887,7 +889,7 @@
         if (!d.moved) return;                                  // a click: the click handler opens the menu
         suppress = true;
         window.setTimeout(function () { suppress = false; }, 0);
-        var p = cells(e), to = centre({ x: clamp(p.x + d.dx, 0.5, CW - 0.5), y: clamp(p.y + d.dy, 0.5, CH - 0.5) }), m = reads(d.from, to);
+        var p = cells(e), to = centre({ x: clamp(p.x + d.dx, 0.5, wide() - 0.5), y: clamp(p.y + d.dy, 0.5, CH - 0.5) }), m = reads(d.from, to);
         el.classList.remove('is-drag');
         moveTo(t, to);
         hideMeasure();
@@ -903,12 +905,12 @@
       el.addEventListener('keydown', function (e) {
         var d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
         if (!d) return;
-        if (upright()) d = [d[1], -d[0]];                  // the arrows mean what they point at on screen
+        if (upright()) d = [-d[1], d[0]];                  // the arrows mean what they point at on screen
         e.preventDefault();
         quiet();
         closeMenu();
         if (t.locked) { say(t.name + ' is locked in place.'); return; }
-        var to = { x: clamp(Math.floor(t.x) + 0.5 + d[0], 0.5, CW - 0.5), y: clamp(Math.floor(t.y) + 0.5 + d[1], 0.5, CH - 0.5) };
+        var to = { x: clamp(Math.floor(t.x) + 0.5 + d[0], 0.5, wide() - 0.5), y: clamp(Math.floor(t.y) + 0.5 + d[1], 0.5, CH - 0.5) };
         if (to.x === t.x && to.y === t.y) { say(t.name + ' is at the edge of the map.'); return; }
         moveTo(t, to);
         say(t.name + ' moved 1 square \u00b7 ' + FEET + ' ft.');
@@ -1097,7 +1099,7 @@
       if (upright() === stood) return;
       stood = upright();
       closeMenu(); deselect(); hideMeasure();
-      tokens.forEach(function (t) { at(t.el, t); });
+      tokens.forEach(function (t) { t.x = Math.min(t.x, wide() - 0.5); at(t.el, t); });   // none left outside the crop
       if (rangeTok && range) at(range, rangeTok);
     }
     place();

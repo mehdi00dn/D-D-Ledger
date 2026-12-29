@@ -180,12 +180,11 @@ html:not(.js) .lp-fog-static { display: block; }
 
 /* ---------- Narrow frames (the frame is measured, not the window) ---------- */
 @container (max-width: 560px) {
-  /* the map stands on end, a quarter turn clockwise: the squares stay big enough to drag on without scrolling sideways */
-  .lp-stage { aspect-ratio: 1 / 2; max-inline-size: 420px; margin-inline: auto; }
+  /* the map stands on end, a quarter turn anticlockwise, cropped to the 16 columns around the camp */
+  .lp-stage { aspect-ratio: 11 / 16; max-inline-size: 420px; margin-inline: auto; }
   .lp-stage > .lp-mapimg, .lp-stage > .lp-grid, .lp-stage > .lp-shapes, .lp-stage > .lp-fog, .lp-stage > .lp-fog-static, .lp-stage > .lp-measure {
-    inset: 0 auto auto 100%; inline-size: 200%; block-size: 50%; max-inline-size: none; transform-origin: 0 0; rotate: 90deg; }
-  .lp-stage .lp-tok { inline-size: 8.4%; }
-  .lp-stage .lp-ghost { inline-size: 9.0909%; }
+    inset: 100% auto auto 0; inline-size: 200%; block-size: 68.75%; max-inline-size: none; transform-origin: 0 0; rotate: -90deg; }
+  .lp-stage .lp-tok, .lp-stage .lp-ghost { inline-size: 9.0909%; }
   .lp-stage .lp-brush { inline-size: 18.18%; }
   .lp-stage .lp-range { inline-size: 109.09%; }
   .lp-mapmeta b, .lp-mapmeta span:not(.lp-credit) { display: none; }           /* the credit for the map stays */
