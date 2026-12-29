@@ -94,14 +94,17 @@ def test_a_file_that_is_not_an_image_is_refused(camp):
     assert u.get(f'/campaigns/{cid}/api/maps/{mid}/drawings').get_json() == []
 
 
-def test_a_picture_can_be_put_back_after_delete_but_only_a_file_of_this_campaign(camp, make_user):
+def test_deleting_a_picture_removes_its_file_and_only_a_file_of_this_campaign_is_accepted(camp, make_user):
     u, cid = camp
     mid = u.new_map(cid)
     A = f'/campaigns/{cid}/api/maps/{mid}/drawings'
     d = put(u, cid, mid).get_json()
+    twin = u.json(A, {'kind': 'image', 'data': d['data'], 'w': 5, 'h': 5}).get_json()['id']      # a second use of the same file
     assert u.json(f'{A}/{d["id"]}/delete').status_code == 200
-    back = u.json(A, {'kind': 'image', 'data': d['data'], 'cx': d['cx'], 'cy': d['cy'], 'w': d['w'], 'h': d['h']})
-    assert back.status_code == 200 and u.get(A).get_json()[0]['url'] == d['url']
+    assert u.get(d['url']).status_code == 200                                                    # still used, so still there
+    assert u.json(f'{A}/{twin}/delete').status_code == 200
+    assert u.get(d['url']).status_code == 404
+    assert u.json(A, {'kind': 'image', 'data': d['data'], 'w': 5, 'h': 5}).status_code == 400
     # a key the campaign does not hold, or one that is not a map file at all, is not accepted
     other = make_user()
     ocid = other.new_campaign('Elsewhere')

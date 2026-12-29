@@ -1618,13 +1618,17 @@
       },
     };
   }
+  // A picture's file goes with it, so there is nothing for Undo to bring back: ask first instead.
+  const askDelete = (message) => (window.confirmAction ? window.confirmAction(message) : Promise.resolve(window.confirm(message)));
+
   async function deleteShape(d) {
+    if (isPicture(d) && !(await askDelete('Delete this picture? This cannot be undone.'))) return;
     const index = drawings.findIndex((s) => s.id === d.id);
     await mapWrite(`/campaigns/${window.CAMPAIGN_ID}/api/maps/${mapId}/drawings/${d.id}/delete`, { method: 'POST' });
     drawings.splice(index, 1);
     if (selectedShapeId === d.id) deselectShape();
     redraw();
-    pushCommand(makeDeleteShapeCommand(d, index));
+    if (!isPicture(d)) pushCommand(makeDeleteShapeCommand(d, index));
   }
 
   function serializePinForCreate(p) {
@@ -2260,7 +2264,6 @@
         drawings.push(shape);
         redraw();
         fitView();                                            // so the new picture is on screen
-        pushCommand(makeAddShapeCommand(shape));
         const selectBtn = document.querySelector('.map-tool-btn[data-tool="select"]');
         if (selectBtn) selectBtn.click();
         selectShape(shape.id);
@@ -2277,9 +2280,10 @@
 
   document.getElementById('clear-drawings-btn').addEventListener('click', async () => {
     if (!drawings.length) return;
-    const ok = window.confirmAction ? await window.confirmAction('Clear all drawings on this map?') : confirm('Clear all drawings on this map?');
+    const ok = await askDelete(drawings.some(isPicture)
+      ? 'Clear all drawings and pictures on this map? Pictures cannot be brought back.' : 'Clear all drawings on this map?');
     if (!ok) return;
-    const snapshot = drawings.map((d) => ({ ...d }));
+    const snapshot = drawings.filter((d) => !isPicture(d)).map((d) => ({ ...d }));
     await mapWrite(`/campaigns/${window.CAMPAIGN_ID}/api/maps/${mapId}/drawings/clear`, { method: 'POST' });
     drawings = [];
     deselectShape();
@@ -2295,12 +2299,14 @@
           const json = await res.json();
           restored.push({ ...s, id: json.id });
         }
-        drawings = restored;
+        drawings = drawings.concat(restored);
+        snapshot.splice(0, snapshot.length, ...restored);
         redraw();
       },
-      redo: async () => {
-        await mapWrite(`/campaigns/${window.CAMPAIGN_ID}/api/maps/${mapId}/drawings/clear`, { method: 'POST' });
-        drawings = [];
+      redo: async () => {                                  // only what Undo brought back, never a picture added since
+        for (const s of snapshot) await mapWrite(`/campaigns/${window.CAMPAIGN_ID}/api/maps/${mapId}/drawings/${s.id}/delete`, { method: 'POST' });
+        const gone = new Set(snapshot.map((s) => s.id));
+        drawings = drawings.filter((d) => !gone.has(d.id));
         deselectShape();
         redraw();
       },

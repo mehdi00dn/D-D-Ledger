@@ -14,7 +14,7 @@ import requests
 from urllib.parse import urlparse, urlencode
 from datetime import datetime, timedelta, timezone
 from functools import wraps
-from flask import (
+from flask import (has_request_context,
     Flask, render_template, request, redirect, url_for,
     jsonify, flash, send_file, g, abort, session
 )
@@ -37,6 +37,7 @@ import fog
 import books
 import dnd5e
 import srd
+import sweeper
 import importer
 import campaign_transfer
 import quotas
@@ -3008,22 +3009,70 @@ def save_upload_field(field, subfolder):
 
 
 def delete_upload(rel_path):
-    if rel_path:
-        quotas.forget(get_db(), [rel_path])       # frees the quota with the caller's commit
-        try:
-            get_storage().delete(UPLOADS, rel_path)
-        except StorageError:
-            pass                       # an orphaned file is better than a failed delete
+    delete_uploads([rel_path])
 
 
 def delete_uploads(paths):
-    paths = [p for p in paths if p]
-    if paths:
-        quotas.forget(get_db(), paths)
-        try:
-            get_storage().delete_many(UPLOADS, paths)
-        except StorageError:
-            pass
+    """Remove the files of deleted rows.  It happens as the request ends, once the rows are really gone, and a file that
+    anything else still points at (a copy sharing it) is kept."""
+    paths = {p for p in paths if p}
+    if not paths:
+        return
+    if has_request_context():
+        g.setdefault('doomed_files', set()).update(paths)
+    else:
+        _remove_unused(paths)
+
+
+def _remove_unused(paths):
+    db = get_db()
+    try:
+        gone = sorted(set(paths) - sweeper.still_used(db, paths))
+        if gone:
+            quotas.forget(db, gone)
+            db.commit()
+            get_storage().delete_many(UPLOADS, gone)
+    except Exception:                     # the person's delete has already happened; a left-over file must not turn it into an error
+        app.logger.exception('could not remove files: %s', sorted(paths))
+    finally:
+        db.close()
+
+
+_tasks_checked = False
+
+
+def _run_one_off_tasks():
+    """The one-time removal of files left behind by earlier versions.  It runs if its row is waiting in app_tasks."""
+    global _tasks_checked
+    if _tasks_checked:
+        return
+    _tasks_checked = True
+    db = get_db()
+    try:
+        claimed = db.execute("UPDATE app_tasks SET done_at = CURRENT_TIMESTAMP WHERE name = 'storage-cleanup' AND done_at IS NULL RETURNING name").fetchall()
+        db.commit()
+        if claimed:
+            try:
+                app.logger.info('storage cleanup: %s', sweeper.sweep(db, get_storage()))
+            except Exception:
+                db.rollback()
+                db.execute("UPDATE app_tasks SET done_at = NULL WHERE name = 'storage-cleanup'")
+                db.commit()
+                raise
+    except Exception:
+        app.logger.exception('one-off task failed')
+    finally:
+        db.close()
+
+
+@app.after_request
+def _remove_files_of_deleted_rows(response):
+    doomed = g.pop('doomed_files', None)
+    if doomed:
+        _remove_unused(doomed)
+    if request.endpoint not in ('static', 'healthz'):
+        _run_one_off_tasks()
+    return response
 
 
 def _generate_blank_canvas(width, height):
@@ -7219,6 +7268,11 @@ def refresh_tutorial_campaign(user_id):
             db.commit()
             return False
         campaign_id = found['id']
+        old = [r['p'] for r in db.execute(
+            'SELECT avatar_path AS p FROM campaigns WHERE id = ? UNION ALL SELECT avatar_path FROM groups WHERE campaign_id = ? '
+            'UNION ALL SELECT avatar_path FROM characters WHERE campaign_id = ? UNION ALL SELECT image_path FROM maps WHERE campaign_id = ? '
+            'UNION ALL SELECT s.image_path FROM character_sheets s JOIN characters c ON c.id = s.character_id WHERE c.campaign_id = ?',
+            (campaign_id,) * 5).fetchall()]
 
         def keep(name, folder):
             processed = decoded.get(name) if name else None
@@ -7294,7 +7348,8 @@ def refresh_tutorial_campaign(user_id):
             list(pool.map(lambda item: st.put(UPLOADS, item[0], item[1].data, item[1].content_type), pending))
         for key, processed in pending:
             quotas.record(db, key, user_id, campaign_id, key.split('/')[0], len(processed.data))
-        db.commit()                                     # the old pictures are left in storage: a copy made elsewhere may still use them
+        db.commit()
+        delete_uploads(old)                             # the replaced pictures go; one still used anywhere is kept
         return True
     except Exception:                                   # noqa: BLE001 - the page asked for must still open
         db.rollback()
@@ -7919,6 +7974,8 @@ def api_map_drawing_delete(map_id, drawing_id):
     if not g.is_dm and drawing_id in _fogged_picture_ids(db, map_id):
         db.close()
         return api_error('Only the DM can remove a picture with fog on it.', 403)
+    picture = _picture_row(db, map_id, drawing_id)
+    delete_upload((picture or {}).get('path'))               # kept if the row turns out to stay
     db.execute('DELETE FROM map_drawings WHERE id = ? AND map_id = ?' + ('' if g.is_dm else _PLAYER_SEES), (drawing_id, map_id))
     db.commit()
     db.close()
@@ -7930,6 +7987,8 @@ def api_map_drawing_delete(map_id, drawing_id):
 @map_edit_allowed
 def api_map_drawings_clear(map_id):
     db = get_db()
+    delete_uploads((json.loads(r['data'] or '{}') if isinstance(r['data'], str) else r['data'] or {}).get('path')
+                   for r in db.execute("SELECT data FROM map_drawings WHERE map_id = ? AND kind = 'image'", (map_id,)).fetchall())
     keep = [] if g.is_dm else sorted(_fogged_picture_ids(db, map_id))
     db.execute('DELETE FROM map_drawings WHERE map_id = ?' + ('' if g.is_dm else _PLAYER_SEES)
                + (' AND id NOT IN (%s)' % ','.join('?' * len(keep)) if keep else ''), [map_id] + keep)
