@@ -5593,10 +5593,10 @@ def campaign_home():
     party = db.execute('''SELECT c.id, c.name, c.level, c.max_hp, c.armor_class, c.avatar_path, c.class_key
                            FROM characters c WHERE c.campaign_id = ? AND c.is_temp_familiar = 0 AND c.is_npc = 0
                            ORDER BY lower(c.name) ASC''', (g.campaign_id,)).fetchall()
-    members = db.execute('''SELECT u.id, u.username, u.profile_visibility, cm.role, cm.status
+    members = db.execute('''SELECT u.id, u.username, COALESCE(NULLIF(u.display_name, ''), u.username) AS shown_name, u.profile_visibility, cm.role, cm.status
                              FROM campaign_members cm JOIN users u ON u.id = cm.user_id
                              WHERE cm.campaign_id = ?
-                             ORDER BY (cm.status = 'dm') DESC, lower(u.username) ASC''', (g.campaign_id,)).fetchall()
+                             ORDER BY (cm.status = 'dm') DESC, lower(COALESCE(NULLIF(u.display_name, ''), u.username)) ASC''', (g.campaign_id,)).fetchall()
     counts = db.execute('''SELECT (SELECT COUNT(*) FROM characters c WHERE c.campaign_id = ? AND c.is_temp_familiar = 0''' + hide_sql + ''') AS characters,
                                   (SELECT COUNT(*) FROM groups WHERE campaign_id = ?) AS factions,
                                   (SELECT COUNT(*) FROM maps WHERE campaign_id = ?) AS maps''',
@@ -5668,8 +5668,8 @@ def _next_session(db):
     if when is None or when < datetime.now(timezone.utc).replace(tzinfo=None) - SESSION_STALE_AFTER:
         return None
     answers = {k: [] for k in SESSION_STATUSES}
-    for r in db.execute('''SELECT r.status, r.user_id, u.username FROM session_rsvps r JOIN users u ON u.id = r.user_id
-                           WHERE r.campaign_id = ? ORDER BY lower(u.username)''', (g.campaign_id,)).fetchall():
+    for r in db.execute('''SELECT r.status, r.user_id, COALESCE(NULLIF(u.display_name, ''), u.username) AS username FROM session_rsvps r JOIN users u ON u.id = r.user_id
+                           WHERE r.campaign_id = ? ORDER BY lower(COALESCE(NULLIF(u.display_name, ''), u.username))''', (g.campaign_id,)).fetchall():
         answers[r['status']].append(r['username'])
     mine = db.execute('SELECT status FROM session_rsvps WHERE campaign_id = ? AND user_id = ?', (g.campaign_id, session['user_id'])).fetchone()
     return {'at': when, 'iso': when.strftime('%Y-%m-%dT%H:%M:%SZ'), 'note': c['next_session_note'] or '', 'answers': answers,
@@ -6308,7 +6308,7 @@ def _dice_feed(db, after=None, limit=DICE_FEED_LIMIT):
     rows = db.execute(sql + ' ORDER BY id DESC LIMIT ?', params + [limit]).fetchall()
     rows = list(reversed(rows))
     names = {r['id']: r['username'] for r in db.execute(
-        'SELECT u.id, u.username FROM users u JOIN campaign_members cm ON cm.user_id = u.id WHERE cm.campaign_id = ?',
+        "SELECT u.id, COALESCE(NULLIF(u.display_name, ''), u.username) AS username FROM users u JOIN campaign_members cm ON cm.user_id = u.id WHERE cm.campaign_id = ?",
         (g.campaign_id,)).fetchall()}
     for r in db.execute('SELECT id, name, is_npc, is_ally, created_by FROM characters WHERE campaign_id = ?', (g.campaign_id,)).fetchall():
         names[('c', r['id'])] = r['name']

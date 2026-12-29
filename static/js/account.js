@@ -8,7 +8,14 @@
     var names = links.map(function (l) { return l.getAttribute('data-section-link'); });
 
     var show = function (name, remember) {
-      parts.forEach(function (p) { p.hidden = p.getAttribute('data-section').split(' ').indexOf(name) < 0; });
+      parts.forEach(function (p) {
+        p.hidden = p.getAttribute('data-section').split(' ').indexOf(name) < 0;
+        p.classList.remove('acct-enter');
+      });
+      if (remember) {                                   // a switch by hand: the new section eases in
+        void nav.offsetWidth;
+        parts.forEach(function (p) { if (!p.hidden) p.classList.add('acct-enter'); });
+      }
       links.forEach(function (l) {
         var on = l.getAttribute('data-section-link') === name;
         l.classList.toggle('active', on);

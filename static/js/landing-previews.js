@@ -634,19 +634,24 @@
     var viewBtn = $$('[data-view-toggle]', root)[0];
     var tokens = $$('.lp-tok', root).map(function (el) { return { el: el, name: el.getAttribute('data-name'), x: parseFloat(el.getAttribute('data-x')), y: parseFloat(el.getAttribute('data-y')), hidden: false, locked: false }; });
     var tool = 'move', drag = null, frame = 0, suppress = false, menuTok = null, rangeTok = null, shapeColor = '#c9a24b', kind = 'rect', made = [], sel = null;
-    var idle = { move: 'Pick Measure, then drag across the map.', measure: 'Drag across the map to measure.',  reveal: 'Drag over the fog to reveal what is under it.', cover: 'Drag to cover the map with fog again.' };
+    var idle = { move: '', measure: 'Drag across the map to measure.',  reveal: 'Drag over the fog to reveal what is under it.', cover: 'Drag to cover the map with fog again.' };
 
     var draws = { rect: 'Rectangle: drag across the map to draw one.', circle: 'Circle: drag out from where it starts to set its size.', cone: 'Cone: press at its point and drag out for its reach and direction.', free: 'Free draw: drag across the map.' };
     function shapeIdle() { return draws[kind] + ' Delete takes the last one away.'; }
     function say(msg) { if (readout) readout.textContent = msg; }
     function quiet() { if (hint) hint.classList.add('is-gone'); }
     function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+    // On a narrow frame the CSS stands the map on end (a quarter turn clockwise).  Everything here stays in the map's own
+    // 22 x 11 squares; only the way to and from the screen turns.
+    function upright() { return stage.offsetHeight > stage.offsetWidth; }
+    function screen(p) { return upright() ? { x: 1 - p.y / CH, y: p.x / CW } : { x: p.x / CW, y: p.y / CH }; }     // as fractions of the stage
     function cells(e) {
       var r = stage.getBoundingClientRect();
+      if (upright()) return { x: clamp((e.clientY - r.top) / r.height * CW, 0, CW), y: clamp((1 - (e.clientX - r.left) / r.width) * CH, 0, CH) };
       return { x: clamp((e.clientX - r.left) / r.width * CW, 0, CW), y: clamp((e.clientY - r.top) / r.height * CH, 0, CH) };
     }
     function centre(p) { return { x: clamp(Math.floor(p.x) + 0.5, 0.5, CW - 0.5), y: clamp(Math.floor(p.y) + 0.5, 0.5, CH - 0.5) }; }
-    function at(el, p) { el.style.left = (p.x / CW * 100).toFixed(4) + '%'; el.style.top = (p.y / CH * 100).toFixed(4) + '%'; }
+    function at(el, p) { var s = screen(p); el.style.left = (s.x * 100).toFixed(4) + '%'; el.style.top = (s.y * 100).toFixed(4) + '%'; }
     function reads(a, b) {                                   // the straight-line distance, in squares and feet, to one decimal place
       var len = Math.sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y));
       var n = Math.round(len * 10) / 10, ft = Math.round(len * FEET * 10) / 10;
@@ -738,7 +743,7 @@
       });
       menu.hidden = false;
       var r = stage.getBoundingClientRect(), w = menu.offsetWidth, h = menu.offsetHeight;
-      var px = t.x / CW * r.width, py = t.y / CH * r.height, above = py - h - 28 > 6;
+      var sp = screen(t), px = sp.x * r.width, py = sp.y * r.height, above = py - h - 28 > 6;
       menu.style.left = clamp(px - w / 2, 8, Math.max(8, r.width - w - 8)).toFixed(1) + 'px';
       menu.style.top = (above ? py - h - 26 : Math.min(py + 26, r.height - h - 8)).toFixed(1) + 'px';
       if (byKey && menuItems[0]) menuItems[0].focus();
@@ -898,6 +903,7 @@
       el.addEventListener('keydown', function (e) {
         var d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
         if (!d) return;
+        if (upright()) d = [d[1], -d[0]];                  // the arrows mean what they point at on screen
         e.preventDefault();
         quiet();
         closeMenu();
@@ -1085,6 +1091,17 @@
     });
 
     paintFog();
+    // put everything where it belongs for the way the map stands now, and again when that changes
+    var stood = null;
+    function place() {
+      if (upright() === stood) return;
+      stood = upright();
+      closeMenu(); deselect(); hideMeasure();
+      tokens.forEach(function (t) { at(t.el, t); });
+      if (rangeTok && range) at(range, rangeTok);
+    }
+    place();
+    window.addEventListener('resize', place);
     refresh();
 
     tilt(root);
