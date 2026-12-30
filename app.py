@@ -1493,7 +1493,8 @@ def _element_visible(db, owner, viewer_id, level):
 
 
 def _showcase_characters(db, user_id):
-    rows = db.execute('SELECT c.id, c.name, c.level, c.class_key, c.avatar_path FROM profile_showcase s '
+    rows = db.execute('SELECT c.id, c.name, c.level, c.class_key, c.avatar_path, c.max_hp, c.armor_class, c.speed, c.str_score, c.dex_score, '
+                      'c.con_score, c.int_score, c.wis_score, c.cha_score FROM profile_showcase s '
                       'JOIN characters c ON c.id = s.character_id WHERE s.user_id = ? AND ' + _SHOWCASE_ELIGIBLE +
                       ' ORDER BY s.position, c.name', (user_id, user_id, user_id)).fetchall()
     return [dict(r, class_label=_class_label(r['class_key'])) for r in rows]

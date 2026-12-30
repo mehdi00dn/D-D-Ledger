@@ -76,13 +76,29 @@
     <ul class="profile-chars">
       {% for c in showcase %}
       <li class="profile-char">
-        <div class="profile-char-art"{% if c.avatar_path %} data-lightbox-src="{{ url_for('uploaded_file', filename=c.avatar_path) }}" role="button" tabindex="0" aria-label="View {{ c.name }}'s portrait larger"{% endif %}>
-          {% if c.avatar_path %}<img src="{{ url_for('uploaded_file', filename=c.avatar_path) }}" alt="" loading="lazy">{% else %}<span class="profile-char-ph">{{ class_icon(c.class_key) if c.class_key else icon('user') }}</span>{% endif %}
-        </div>
-        <div class="profile-char-info">
-          <b>{{ c.name }}</b>
-          <span>{{ c.class_label or 'Adventurer' }} · level {{ c.level }}</span>
-        </div>
+        <button type="button" class="profile-char-open" data-open-character="char-{{ c.id }}" aria-haspopup="dialog" aria-label="{{ c.name }}: show details">
+          <span class="profile-char-art">
+            {% if c.avatar_path %}<img src="{{ url_for('uploaded_file', filename=c.avatar_path) }}" alt="" loading="lazy">{% else %}<span class="profile-char-ph">{{ class_icon(c.class_key) if c.class_key else icon('user') }}</span>{% endif %}
+          </span>
+          <span class="profile-char-info">
+            <b>{{ c.name }}</b>
+            <span>{{ c.class_label or 'Adventurer' }} · level {{ c.level }}</span>
+          </span>
+        </button>
+        <dialog class="char-card o-paper" id="char-{{ c.id }}" aria-labelledby="char-{{ c.id }}-name">
+          <form method="dialog"><button class="btn-icon char-card-close" aria-label="Close">{{ icon('x') }}</button></form>
+          {% if c.avatar_path %}<img class="char-card-art" src="{{ url_for('uploaded_file', filename=c.avatar_path) }}" alt="" loading="lazy">{% endif %}
+          <h3 id="char-{{ c.id }}-name">{{ c.name }}</h3>
+          <p class="char-card-sub">{{ c.class_label or 'Adventurer' }} · level {{ c.level }}</p>
+          <dl class="char-card-vitals">
+            <div><dt>Max HP</dt><dd>{{ c.max_hp }}</dd></div><div><dt>AC</dt><dd>{{ c.armor_class }}</dd></div><div><dt>Speed</dt><dd>{{ c.speed }} ft.</dd></div>
+          </dl>
+          <dl class="char-card-scores">
+            {% for label, score in [('STR', c.str_score), ('DEX', c.dex_score), ('CON', c.con_score), ('INT', c.int_score), ('WIS', c.wis_score), ('CHA', c.cha_score)] %}
+            <div><dt>{{ label }}</dt><dd>{{ score }} <small>{{ '%+d' % ((score - 10) // 2) }}</small></dd></div>
+            {% endfor %}
+          </dl>
+        </dialog>
       </li>
       {% endfor %}
     </ul>
@@ -95,3 +111,5 @@
   {% endif %}
 </article>
 {% endblock %}
+
+{% block extra_scripts %}<script src="{{ url_for('static', filename='js/profile-gallery.js') }}"></script>{% endblock %}

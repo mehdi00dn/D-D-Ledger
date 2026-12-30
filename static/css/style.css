@@ -6641,3 +6641,31 @@ body:has(#measure-picker:not([hidden])) #nav-hint { visibility: hidden; }
 @media (max-width: 860px) {
   .faction-top, .faction-mid { grid-template-columns: minmax(0, 1fr); gap: 16px; }
 }
+
+/* ---------- Profile gallery: a character's details ---------- */
+.profile-char-open .profile-char-art { display: grid; inline-size: 100%; }
+.profile-char-open .profile-char-info { display: block; inline-size: 100%; }
+.profile-char-info b, .profile-char-info > span { display: block; }
+.profile-char-open { display: flex; flex-direction: column; align-items: inherit; inline-size: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: inherit; cursor: pointer; border-radius: var(--radius-m); }
+.profile-char-open:focus-visible { outline: 2px solid var(--brass); outline-offset: 4px; }
+.profile-char-open:active { transform: scale(0.98); }
+.char-card { inline-size: min(360px, calc(100vw - 32px)); max-block-size: calc(100vh - 48px); overflow: auto; margin: auto; padding: 20px; border: 1px solid rgba(70, 50, 20, 0.35); border-radius: 14px; color: var(--paper-ink); text-align: center; }
+.char-card::backdrop { background: rgba(10, 8, 4, 0.65); }
+.char-card-close { position: absolute; inset-block-start: 8px; inset-inline-end: 8px; }
+.char-card-art { display: block; inline-size: 180px; block-size: 180px; margin: 0 auto 12px; border-radius: 12px; object-fit: cover; }
+.char-card h3 { margin: 0; }
+.char-card-sub { margin: 4px 0 14px; opacity: 0.75; }
+.char-card-vitals, .char-card-scores { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0 0 8px; }
+.char-card dl div { padding: 8px 4px; border: 1px solid rgba(70, 50, 20, 0.22); border-radius: 10px; }
+.char-card dt { font-size: var(--fs-xs); letter-spacing: 0.08em; opacity: 0.7; }
+.char-card dd { margin: 2px 0 0; font-size: var(--fs-lg); font-weight: 600; }
+.char-card dd small { font-weight: 400; opacity: 0.7; }
+@media (prefers-reduced-motion: no-preference) {
+  .char-card[open] { animation: char-card-in 180ms cubic-bezier(0.23, 1, 0.32, 1); }
+  @keyframes char-card-in { from { opacity: 0; transform: scale(0.96); } }
+}
+
+/* ---------- The sheet's ability tiles: the save button stays inside its tile ---------- */
+.cd-abilities { grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); }
+.cd-abilities .cd-ab { padding-inline: 6px; min-inline-size: 0; }
+.cd-abilities .cd-ab .cd-ab-save { box-sizing: border-box; inline-size: 100%; min-inline-size: 0; justify-content: center; gap: 4px; padding-inline: 2px; font-size: var(--fs-xs); white-space: nowrap; }
