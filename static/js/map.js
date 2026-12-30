@@ -99,6 +99,7 @@
   const UNLOCK_ICON_PATH = 'M7 11h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z M8 11V7a4 4 0 0 1 7.75-1.5';
   const UNLOCK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M7 11h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z"/><path d="M8 11V7a4 4 0 0 1 7.75-1.5"/></svg>';
 
+  const MARKER_NAMES = { paw: 'animal', skull: 'monster' };
   const PROP_ICON_SRC = {
     paw: '/static/icons/pins/paw.webp',
     skull: '/static/icons/pins/skull.webp',
@@ -1015,7 +1016,7 @@
     const avatarInner = isChar
       ? (p.avatar_path ? `<img src="/uploads/${escapeHtml(p.avatar_path)}" alt="">` : USER_FALLBACK_ICON)
       : `<img src="${PROP_ICON_SRC[p.icon_key] || PROP_ICON_SRC.paw}" alt="" class="prop-icon-img">`;
-    const label = isChar ? classIconHtml(p.class_key) + escapeHtml(p.char_name || '') : escapeHtml(p.custom_name || p.icon_key || 'Marker');
+    const label = isChar ? classIconHtml(p.class_key) + escapeHtml(p.char_name || '') : escapeHtml(p.custom_name || MARKER_NAMES[p.icon_key] || p.icon_key || 'Marker');
     const mine = canMovePin(p);
     const ownerTip = p.owner_name ? `Assigned to ${p.owner_name}` : (window.IS_DM ? 'Not assigned: only you can move it' : '');
     const unlockOverlay = (p.locked && mine) ? `<button type="button" class="pin-unlock-icon" data-unlock-pin="${p.id}" title="Unlock">${UNLOCK_SVG}</button>` : '';

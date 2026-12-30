@@ -4790,10 +4790,17 @@ def _pass_turn_logged(db, step):
         log_battle(db, f"Back to round {now_round}", None, 'round')
 
 
+_MARKER_NAMES = {'skull': 'Monster', 'paw': 'Animal'}      # the other markers are called what their key says
+
+
+def _marker_name(icon_key):
+    return _MARKER_NAMES.get(icon_key) or (icon_key or 'familiar').capitalize()
+
+
 def _create_familiar_participant(db, icon_key, custom_name):
     """A familiar/prop pin on a linked map gets a lightweight battle presence of its own: a participant with no character
     behind it (snap_* hold its name, picture, 4 hit points and armour 10).  Whoever placed it is its owner."""
-    display_name = custom_name or (icon_key or 'familiar').capitalize()
+    display_name = custom_name or _marker_name(icon_key)
     cur = db.execute(
         '''INSERT INTO battle_participants (campaign_id, character_id, current_hp, sort_order, snap_name, snap_max_hp, snap_ac, snap_icon, snap_is_npc, snap_owner_id)
            VALUES (?, NULL, 4, ?, ?, 4, 10, ?, 0, ?)''',
@@ -8462,7 +8469,7 @@ def api_map_pin_update(map_id, pin_id):
         # Keep a familiar's battle-tracker name in sync with its pin name.
         pin_row = db.execute('SELECT participant_id, icon_key FROM map_pins WHERE id = ? AND map_id = ?', (pin_id, map_id)).fetchone()
         if pin_row and pin_row['participant_id']:
-            new_name = new_custom_name or (pin_row['icon_key'] or 'familiar').capitalize()
+            new_name = new_custom_name or _marker_name(pin_row['icon_key'])
             _rename_familiar(db, pin_row['participant_id'], new_name)
     if 'is_npc' in data:
         # Whether a familiar counts as a PC or an NPC (and therefore whether

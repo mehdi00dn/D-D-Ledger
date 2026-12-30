@@ -1,0 +1,66 @@
+diff --git a/app.py b/app.py
+index 80a65a9..203f96e 100644
+--- a/app.py
++++ b/app.py
+@@ -4790,10 +4790,17 @@ def _pass_turn_logged(db, step):
+         log_battle(db, f"Back to round {now_round}", None, 'round')
+ 
+ 
++_MARKER_NAMES = {'skull': 'Monster', 'paw': 'Animal'}      # the other markers are called what their key says
++
++
++def _marker_name(icon_key):
++    return _MARKER_NAMES.get(icon_key) or (icon_key or 'familiar').capitalize()
++
++
+ def _create_familiar_participant(db, icon_key, custom_name):
+     """A familiar/prop pin on a linked map gets a lightweight battle presence of its own: a participant with no character
+     behind it (snap_* hold its name, picture, 4 hit points and armour 10).  Whoever placed it is its owner."""
+-    display_name = custom_name or (icon_key or 'familiar').capitalize()
++    display_name = custom_name or _marker_name(icon_key)
+     cur = db.execute(
+         '''INSERT INTO battle_participants (campaign_id, character_id, current_hp, sort_order, snap_name, snap_max_hp, snap_ac, snap_icon, snap_is_npc, snap_owner_id)
+            VALUES (?, NULL, 4, ?, ?, 4, 10, ?, 0, ?)''',
+@@ -8462,7 +8469,7 @@ def api_map_pin_update(map_id, pin_id):
+         # Keep a familiar's battle-tracker name in sync with its pin name.
+         pin_row = db.execute('SELECT participant_id, icon_key FROM map_pins WHERE id = ? AND map_id = ?', (pin_id, map_id)).fetchone()
+         if pin_row and pin_row['participant_id']:
+-            new_name = new_custom_name or (pin_row['icon_key'] or 'familiar').capitalize()
++            new_name = new_custom_name or _marker_name(pin_row['icon_key'])
+             _rename_familiar(db, pin_row['participant_id'], new_name)
+     if 'is_npc' in data:
+         # Whether a familiar counts as a PC or an NPC (and therefore whether
+diff --git a/static/js/map.js b/static/js/map.js
+index 29357f0..1f02061 100644
+--- a/static/js/map.js
++++ b/static/js/map.js
+@@ -99,6 +99,7 @@
+   const UNLOCK_ICON_PATH = 'M7 11h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z M8 11V7a4 4 0 0 1 7.75-1.5';
+   const UNLOCK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M7 11h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z"/><path d="M8 11V7a4 4 0 0 1 7.75-1.5"/></svg>';
+ 
++  const MARKER_NAMES = { paw: 'animal', skull: 'monster' };
+   const PROP_ICON_SRC = {
+     paw: '/static/icons/pins/paw.webp',
+     skull: '/static/icons/pins/skull.webp',
+@@ -1015,7 +1016,7 @@
+     const avatarInner = isChar
+       ? (p.avatar_path ? `<img src="/uploads/${escapeHtml(p.avatar_path)}" alt="">` : USER_FALLBACK_ICON)
+       : `<img src="${PROP_ICON_SRC[p.icon_key] || PROP_ICON_SRC.paw}" alt="" class="prop-icon-img">`;
+-    const label = isChar ? classIconHtml(p.class_key) + escapeHtml(p.char_name || '') : escapeHtml(p.custom_name || p.icon_key || 'Marker');
++    const label = isChar ? classIconHtml(p.class_key) + escapeHtml(p.char_name || '') : escapeHtml(p.custom_name || MARKER_NAMES[p.icon_key] || p.icon_key || 'Marker');
+     const mine = canMovePin(p);
+     const ownerTip = p.owner_name ? `Assigned to ${p.owner_name}` : (window.IS_DM ? 'Not assigned: only you can move it' : '');
+     const unlockOverlay = (p.locked && mine) ? `<button type="button" class="pin-unlock-icon" data-unlock-pin="${p.id}" title="Unlock">${UNLOCK_SVG}</button>` : '';
+diff --git a/templates/map_editor.html b/templates/map_editor.html
+index 0531a3b..c6b366b 100644
+--- a/templates/map_editor.html
++++ b/templates/map_editor.html
+@@ -79,7 +79,7 @@
+         <button type="button" class="map-tool-btn" data-tool="prop-paw" data-icon-key="paw" title="Animal">
+           <img src="{{ url_for('static', filename='icons/pins/paw.webp') }}" class="map-tool-svg-icon" alt="">
+         </button>
+-        <button type="button" class="map-tool-btn" data-tool="prop-skull" data-icon-key="skull" title="Creature / undead">
++        <button type="button" class="map-tool-btn" data-tool="prop-skull" data-icon-key="skull" title="Monster">
+           <img src="{{ url_for('static', filename='icons/pins/skull.webp') }}" class="map-tool-svg-icon" alt="">
+         </button>
+         <button type="button" class="map-tool-btn" data-tool="prop-sword" data-icon-key="sword" title="Weapon / combat marker">

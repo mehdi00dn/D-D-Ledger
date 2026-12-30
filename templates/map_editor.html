@@ -66,8 +66,6 @@
         <button type="button" class="map-tool-btn" data-tool="oval" title="Oval">{{ icon('oval-tool') }}</button>
         <button type="button" class="map-tool-btn" data-tool="pen" title="Free draw">{{ icon('pen-tool') }}</button>
         <button type="button" class="map-tool-btn" data-tool="angle" title="Angle / cone: click a start point, click again to set the reach, then drag its edges to widen or narrow">{{ icon('angle-tool') }}</button>
-        <button type="button" class="map-tool-btn" id="map-add-image-btn" title="Add image: put a picture beside the map (a handout, a room, a clue). Move, resize, turn or remove it" aria-label="Add image">{{ icon('images') }}</button>
-        <input type="file" id="map-image-input" aria-label="Choose a picture to put beside the map" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
       </div></div>
     </div>
 
@@ -79,7 +77,7 @@
         <button type="button" class="map-tool-btn" data-tool="prop-paw" data-icon-key="paw" title="Animal">
           <img src="{{ url_for('static', filename='icons/pins/paw.webp') }}" class="map-tool-svg-icon" alt="">
         </button>
-        <button type="button" class="map-tool-btn" data-tool="prop-skull" data-icon-key="skull" title="Creature / undead">
+        <button type="button" class="map-tool-btn" data-tool="prop-skull" data-icon-key="skull" title="Monster">
           <img src="{{ url_for('static', filename='icons/pins/skull.webp') }}" class="map-tool-svg-icon" alt="">
         </button>
         <button type="button" class="map-tool-btn" data-tool="prop-sword" data-icon-key="sword" title="Weapon / combat marker">
@@ -106,6 +104,9 @@
       </div></div>
     </div>
     {% endif %}
+
+    <button type="button" class="map-tool-btn" id="map-add-image-btn" title="Add image: put a picture beside the map (a handout, a room, a clue). Move, resize, turn or remove it" aria-label="Add image" data-label="Picture">{{ icon('map-plus') }}</button>
+    <input type="file" id="map-image-input" aria-label="Choose a picture to put beside the map" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
 
     <button type="button" class="map-tool-btn" data-tool="eraser" data-label="Eraser" title="Eraser: click a shape or pin to delete it (E)">{{ icon('eraser') }}</button>
     {% if g.is_dm %}
