@@ -6623,3 +6623,21 @@ body:has(#measure-picker:not([hidden])) #nav-hint { visibility: hidden; }
 
 /* the marker tokens are whole round coins: nothing behind them */
 .map-pin[data-pin-type="prop"] .map-pin-visual { background: transparent; }
+
+/* a menu lies over other content, so on paper it needs a solid face */
+.o-paper .menu-list { background: #f8efd9; border-color: rgba(70, 50, 20, 0.28); }
+[data-theme="light"] .o-paper .menu-list { background: #fdf8ec; }
+
+/* ---------- Edit faction: name beside colour, picture beside the members ---------- */
+.faction-top { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; align-items: start; margin-block-end: 18px; }
+.faction-mid { display: grid; grid-template-columns: minmax(0, 350px) minmax(0, 1fr); gap: 24px; align-items: start; }
+.faction-top .field, .faction-mid .field { margin: 0; }
+.faction-avatar .avatar-preview-row { flex-direction: column; align-items: stretch; gap: 12px; margin: 0; }
+.faction-avatar .avatar-frame-wrap, .faction-avatar .avatar-frame { inline-size: 100%; }
+.faction-avatar .avatar-frame { block-size: auto; aspect-ratio: 5 / 3; }
+.faction-avatar .avatar-preview-row > .file-drop { flex: none; align-self: stretch; inline-size: 100%; max-inline-size: none; box-sizing: border-box; }
+.faction-mid .faction-members { margin: 0; padding: 0; border: 0; min-inline-size: 0; }
+.o-paper .faction-members .search-bar input[type="text"] { border: 0; background: transparent; box-shadow: none; }
+@media (max-width: 860px) {
+  .faction-top, .faction-mid { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+}

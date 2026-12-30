@@ -15,12 +15,26 @@
 
   <div class="form-section">
     <p class="form-section-title">Identity</p>
-    <div class="field u-mb14">
+    <div class="faction-top">
+    <div class="field">
       <label for="name">Name</label>
       <input type="text" id="name" name="name" value="{{ group.name if group else '' }}" placeholder="e.g. The Ashfall Company" required>
     </div>
-
     <div class="field">
+      <label>Used to mark this faction's side in battle</label>
+      <div class="color-swatch-row" data-color-group="#color_input">
+        {% for c in ['#c9a24b', '#b3453f', '#5f9174', '#4d7ea8', '#8e6bb0', '#c76f3f', '#607080', '#a3a3a3'] %}
+        <button type="button" class="color-swatch" data-color="{{ c }}" aria-label="Colour {{ c }}" data-bg="{{ c }}"></button>
+        {% endfor %}
+        <span class="color-swatch-custom-wrap" title="Custom color">
+          <input type="color" class="color-swatch-custom" aria-label="Custom colour" value="{{ group.color if group else '#c9a24b' }}">
+        </span>
+      </div>
+      <input type="hidden" id="color_input" name="color" value="{{ group.color if group else '#c9a24b' }}">
+    </div>
+    </div>
+    <div class="faction-mid">
+    <div class="field faction-avatar">
       <label>Avatar</label>
       <div class="avatar-preview-row">
         <div class="avatar-frame-wrap">
@@ -35,7 +49,7 @@
           <button type="button" class="avatar-remove-btn" id="group-avatar-remove-btn" title="Remove avatar" {{ '' if group and group.avatar_path else 'hidden' }}>{{ icon('x') }}</button>
           <div class="upload-progress upload-progress-circle" hidden></div>
         </div>
-        <div class="file-drop u-flex1">
+        <div class="file-drop">
           {{ icon('upload') }}
           <div>Click or drop an image</div>
           <span class="file-name"></span>
@@ -44,32 +58,7 @@
       </div>
       <input type="hidden" name="remove_avatar" id="group-remove-avatar-input" value="">
     </div>
-  </div>
-
-  <div class="form-section">
-    <p class="form-section-title">Color</p>
-    <div class="field">
-      <label>Used to mark this faction's side in battle</label>
-      <div class="color-swatch-row" data-color-group="#color_input">
-        {% for c in ['#c9a24b', '#b3453f', '#5f9174', '#4d7ea8', '#8e6bb0', '#c76f3f', '#607080', '#a3a3a3'] %}
-        <button type="button" class="color-swatch" data-color="{{ c }}" aria-label="Colour {{ c }}" data-bg="{{ c }}"></button>
-        {% endfor %}
-        <span class="color-swatch-custom-wrap" title="Custom color">
-          <input type="color" class="color-swatch-custom" aria-label="Custom colour" value="{{ group.color if group else '#c9a24b' }}">
-        </span>
-      </div>
-      <input type="hidden" id="color_input" name="color" value="{{ group.color if group else '#c9a24b' }}">
-    </div>
-  </div>
-
-  <div class="form-section">
-    <p class="form-section-title">Bio</p>
-    <div class="field">
-      <textarea name="bio" placeholder="Who they are, their goals, notable history...">{{ group.bio if group else '' }}</textarea>
-    </div>
-  </div>
-
-  <div class="form-section" id="member-picker" data-group-id="{{ group.id if group else '' }}">
+  <div class="form-section faction-members" id="member-picker" data-group-id="{{ group.id if group else '' }}">
     <p class="form-section-title">Add characters</p>
     <div class="field">
       <div class="search-bar">
@@ -80,6 +69,15 @@
       <div class="member-chips" id="member-chips"></div>
       <p class="hint-text" id="member-hint" hidden>Added when you save. A character can only be in one faction, so anyone picked here leaves their current one.</p>
       <script type="application/json" id="member-candidates">{{ candidates | tojson }}</script>
+    </div>
+  </div>
+    </div>
+  </div>
+
+  <div class="form-section">
+    <p class="form-section-title">Bio</p>
+    <div class="field">
+      <textarea name="bio" placeholder="Who they are, their goals, notable history...">{{ group.bio if group else '' }}</textarea>
     </div>
   </div>
 
