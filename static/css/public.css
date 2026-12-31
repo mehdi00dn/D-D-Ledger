@@ -278,3 +278,19 @@ body.pub .pub-header, body.pub .pub-header.is-scrolled { background: var(--pub-f
   .pub-header, .pub-header.is-scrolled { background: var(--pub-forest); }
   .pub-profile { border-color: currentColor; }
 }
+
+/* ---------- Phone menu motion: the panel unfolds, then its rows settle in one after another; closing is quicker and all at once.
+   Transitions, not keyframes, so a second tap turns it round from wherever it is. ---------- */
+@media (max-width: 960px) and (prefers-reduced-motion: no-preference) {
+  .js .pub-menu { transition: grid-template-rows 220ms var(--pub-ease), opacity 160ms var(--pub-ease), visibility 0s 220ms; }
+  .js .pub-menu[data-open] { transition: grid-template-rows 320ms cubic-bezier(0.32, 0.72, 0, 1), opacity 200ms var(--pub-ease), visibility 0s; }
+  .js .pub-menu .pub-links li, .js .pub-menu .pub-actions { opacity: 0; transform: translateY(-10px); transition: opacity 120ms var(--pub-ease), transform 160ms var(--pub-ease); }
+  .js .pub-menu[data-open] .pub-links li, .js .pub-menu[data-open] .pub-actions { opacity: 1; transform: none; transition: opacity 240ms var(--pub-ease), transform 320ms var(--pub-ease); }
+  .js .pub-menu[data-open] .pub-links li:nth-child(1) { transition-delay: 40ms; }
+  .js .pub-menu[data-open] .pub-links li:nth-child(2) { transition-delay: 75ms; }
+  .js .pub-menu[data-open] .pub-links li:nth-child(3) { transition-delay: 110ms; }
+  .js .pub-menu[data-open] .pub-links li:nth-child(n+4) { transition-delay: 145ms; }
+  .js .pub-menu[data-open] .pub-actions { transition-delay: 180ms; }
+  .pub-toggle { transition: transform 140ms var(--pub-ease); }
+  .pub-toggle:active { transform: scale(0.94); }
+}

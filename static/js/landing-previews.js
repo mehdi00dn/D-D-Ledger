@@ -343,6 +343,49 @@
         pickTok(toks[(toks.indexOf(here) + dir + toks.length) % toks.length]);
       });
     });
+    // A finger can swipe between characters.  The sheet follows it; a long or a quick enough swipe turns to the next one.
+    var stack = $$('.lp-sheets', root)[0], swipe = null, swiped = false;
+    function turn(dir) {
+      var here = toks.filter(function (t) { return t.getAttribute('aria-checked') === 'true'; })[0];
+      pickTok(toks[(toks.indexOf(here) + dir + toks.length) % toks.length]);
+    }
+    function glide(from, ms) {
+      if (reduceMotion || !stack.animate) return;
+      stack.animate([{ transform: 'translateX(' + from + 'px)', opacity: Math.abs(from) > 30 ? 0.4 : 1 }, { transform: 'none', opacity: 1 }],
+                    { duration: ms, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' });
+    }
+    if (stack && window.PointerEvent) {
+      stack.addEventListener('pointerdown', function (e) {
+        swiped = false;
+        if (e.pointerType === 'mouse' || !e.isPrimary) return;
+        swipe = { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp, dx: 0, on: false };
+      });
+      stack.addEventListener('pointermove', function (e) {
+        if (!swipe || e.pointerId !== swipe.id) return;
+        var dx = e.clientX - swipe.x;
+        if (!swipe.on) {
+          if (Math.abs(dx) < 10) return;
+          if (Math.abs(dx) < Math.abs(e.clientY - swipe.y)) { swipe = null; return; }      // that is a scroll
+          swipe.on = true; swiped = true;
+          try { stack.setPointerCapture(e.pointerId); } catch (err) { /* the pointer has already gone */ }
+        }
+        swipe.dx = dx;
+        if (!reduceMotion) stack.style.transform = 'translateX(' + (dx * 0.8) + 'px)';
+      });
+      var release = function (e) {
+        if (!swipe || e.pointerId !== swipe.id) return;
+        var s = swipe; swipe = null;
+        if (!s.on) return;
+        stack.style.transform = '';
+        var fast = Math.abs(s.dx) / Math.max(1, e.timeStamp - s.t) > 0.3 && Math.abs(s.dx) > 24;
+        if (e.type === 'pointerup' && (Math.abs(s.dx) > 70 || fast)) { var dir = s.dx < 0 ? 1 : -1; turn(dir); glide(dir * 60, 260); }
+        else glide(s.dx * 0.8, 220);
+      };
+      stack.addEventListener('pointerup', release);
+      stack.addEventListener('pointercancel', release);
+      stack.addEventListener('click', function (e) { if (swiped) { e.preventDefault(); e.stopPropagation(); swiped = false; } }, true);   // a swipe is not a tap
+    }
+
     joins.forEach(function (j) {
       j.addEventListener('click', function () {
         var on = j.getAttribute('aria-pressed') !== 'true', name = j.getAttribute('data-name');

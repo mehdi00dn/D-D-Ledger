@@ -221,3 +221,7 @@
 @container (max-width: 340px) {
   .lp-persp { --ch-tok: 34px; --ch-tok-gap: 5px; }                                         /* six portraits and the hairline still fit the bed on the narrowest phones */
 }
+
+/* the sheet takes sideways swipes; up and down still scrolls the page */
+.lp-sheets { touch-action: pan-y pinch-zoom; }
+.lp-sheets * { -webkit-user-drag: none; }
