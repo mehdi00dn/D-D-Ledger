@@ -6666,6 +6666,22 @@ body:has(#measure-picker:not([hidden])) #nav-hint { visibility: hidden; }
 }
 
 /* ---------- The sheet's ability tiles: the save button stays inside its tile ---------- */
-.cd-abilities { grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); }
+/* six abilities on one line whatever the column's width; the tiles shrink with it */
+.cd-abilities { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; container-type: inline-size; }
+@container (max-width: 520px) {
+  .cd-abilities .cd-ab .val { font-size: var(--fs-2xl); }
+  .cd-abilities .cd-ab .cd-ab-mod { min-width: 0; padding-inline: 8px; }
+  .cd-abilities .cd-ab .cd-ab-save { flex-wrap: wrap; row-gap: 0; }
+}
 .cd-abilities .cd-ab { padding-inline: 6px; min-inline-size: 0; }
 .cd-abilities .cd-ab .cd-ab-save { box-sizing: border-box; inline-size: 100%; min-inline-size: 0; justify-content: center; gap: 4px; padding-inline: 2px; font-size: var(--fs-xs); white-space: nowrap; }
+
+/* ---------- Character sheet: use the whole page, and give the left column more of it ---------- */
+.content:has(> .detail-layout) { max-width: none; padding-inline: 32px; }
+.detail-layout { max-width: none; }
+.detail-layout.has-viewer { grid-template-columns: minmax(0, 1.4fr) minmax(300px, 1fr); }
+@media (max-width: 1100px) { .detail-layout.has-viewer { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 720px) {
+  .content:has(> .detail-layout) { padding-inline: 14px; }
+}
+@media (max-width: 720px) { .cd-abilities { grid-template-columns: repeat(3, minmax(0, 1fr)); } }   /* phones keep two rows of three */
