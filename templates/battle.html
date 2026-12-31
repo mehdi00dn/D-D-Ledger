@@ -13,12 +13,13 @@
   {% if g.is_dm %}
   <div class="page-actions battle-actions">
     <div class="roll-menu" id="roll-menu">
-      <button type="button" class="btn btn-ghost" id="roll-initiative-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="roll-menu-list" title="Roll d20 + Dexterity. Hover for the player characters or the NPCs only.">{{ icon('dices') }} <span>Roll initiative</span> {{ icon('chevron-down') }}</button>
-      <div class="roll-menu-list" id="roll-menu-list" role="menu" aria-label="Roll initiative for">
+      <button type="button" class="btn btn-ghost" id="roll-initiative-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="roll-menu-list" title="Roll or clear initiative">{{ icon('dices') }} <span>Initiative</span> {{ icon('chevron-down') }}</button>
+      <div class="roll-menu-list" id="roll-menu-list" role="menu" aria-label="Initiative">
         <div class="roll-menu-panel">
-          <button type="button" role="menuitem" data-roll-scope="all">Everyone <small></small></button>
-          <button type="button" role="menuitem" data-roll-scope="pc">Player characters <small></small></button>
-          <button type="button" role="menuitem" data-roll-scope="npc">NPCs and monsters <small></small></button>
+          <button type="button" role="menuitem" data-roll-scope="all" title="Roll d20 + Dexterity">Everyone <small></small></button>
+          <button type="button" role="menuitem" data-roll-scope="pc" title="Roll d20 + Dexterity">Player characters <small></small></button>
+          <button type="button" role="menuitem" data-roll-scope="npc" title="Roll d20 + Dexterity">NPCs and monsters <small></small></button>
+          <button type="button" role="menuitem" class="roll-menu-clear" id="clear-initiative-btn">{{ icon('trash-2') }} <span>Clear</span></button>
         </div>
       </div>
     </div>

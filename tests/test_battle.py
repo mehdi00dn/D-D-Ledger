@@ -135,3 +135,14 @@ def test_roll_initiative_can_be_limited_to_player_characters_or_npcs(make_user):
     assert pl.json(f'/campaigns/{cid}/api/battle/roll-initiative', {'scope': 'pc'}).status_code in (302, 403)
     texts = [l['text'] for l in dm.get(f'/campaigns/{cid}/api/battle/log').get_json()]
     assert 'Initiative rolled for the NPCs and monsters' in texts and 'Initiative rolled for the player characters' in texts and 'Initiative rolled for everyone' in texts
+
+
+def test_the_dm_clears_initiative_without_removing_anyone(make_user):
+    dm, player = make_user(), make_user()
+    cid = dm.new_campaign()
+    dm.add_member(cid, player)
+    dm.add_to_battle(cid, dm.new_character(cid, name='Ayla'))
+    dm.json(f'/campaigns/{cid}/api/battle/roll-initiative', {})
+    assert player.json(f'/campaigns/{cid}/api/battle/clear-initiative', {}).status_code in (302, 403)
+    rows = dm.json(f'/campaigns/{cid}/api/battle/clear-initiative', {}).get_json()
+    assert [r['initiative'] for r in rows] == [0]

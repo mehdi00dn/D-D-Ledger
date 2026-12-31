@@ -776,11 +776,18 @@
       catch (e) { if (window.OakenDice) OakenDice.announceError('Could not roll initiative.'); }
       rollInitBtn.disabled = false;
     };
-    // A mouse hovers to see the choices and a click still rolls for everyone; a touch screen has no hover, so the first tap opens them.
+    // The button only shows the choices (a mouse also sees them on hover); nothing is rolled until one is picked.
     const touchOnly = window.matchMedia && window.matchMedia('(hover: none)').matches;
     rollInitBtn.addEventListener('click', () => {
-      if (touchOnly) { setOpen(!menu.classList.contains('is-open')); return; }
-      rollFor('all');
+      menu.querySelector('.roll-menu-list').classList.remove('is-closing');
+      setOpen(!menu.classList.contains('is-open'));
+    });
+    document.getElementById('clear-initiative-btn').addEventListener('click', async () => {
+      setOpen(false);
+      menu.querySelector('.roll-menu-list').classList.add('is-closing');
+      if (!(await window.confirmAction('Clear everyone’s initiative?'))) return;
+      try { participants = await apiCall('/api/battle/clear-initiative', {}); render(); }
+      catch (e) { if (window.OakenDice) OakenDice.announceError('Could not clear initiative.'); }
     });
     menu.addEventListener('pointerenter', refreshMenu);
     menu.addEventListener('focusin', refreshMenu);
@@ -792,7 +799,7 @@
       rollFor(item.dataset.rollScope);
     });
     menu.addEventListener('pointerleave', () => { menu.querySelector('.roll-menu-list').classList.remove('is-closing'); if (!touchOnly) setOpen(false); });
-    document.addEventListener('click', (e) => { if (touchOnly && !menu.contains(e.target)) setOpen(false); });
+    document.addEventListener('click', (e) => { if (!menu.contains(e.target)) setOpen(false); });
     menu.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') { setOpen(false); rollInitBtn.focus(); menu.querySelector('.roll-menu-list').classList.add('is-closing'); }
     });

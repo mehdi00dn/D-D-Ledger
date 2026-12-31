@@ -15,9 +15,8 @@
     {% endif %}
     <a href="{{ url_for('character_new') }}" class="btn btn-primary">{{ icon('plus') }} New character</a>
     <details class="menu">
-      <summary class="btn-icon" aria-haspopup="menu" aria-label="More actions" title="Export, import and more">{{ icon('more') }}</summary>
+      <summary class="btn-icon" aria-haspopup="menu" aria-label="More actions" title="Import and more">{{ icon('more') }}</summary>
       <div class="menu-list" role="menu">
-        <a href="{{ url_for('export_data') }}" class="menu-item" role="menuitem">{{ icon('upload') }} Export this campaign</a>
         <form method="POST" action="{{ url_for('import_data') }}" enctype="multipart/form-data" class="import-form">{{ csrf_field() }}
           <label class="menu-item import-label" role="menuitem">{{ icon('download') }} <span class="btn-label">Import from a file</span>
             <input type="file" name="import_file" accept=".zip" data-auto-submit-request>

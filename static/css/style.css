@@ -6685,3 +6685,7 @@ body:has(#measure-picker:not([hidden])) #nav-hint { visibility: hidden; }
   .content:has(> .detail-layout) { padding-inline: 14px; }
 }
 @media (max-width: 720px) { .cd-abilities { grid-template-columns: repeat(3, minmax(0, 1fr)); } }   /* phones keep two rows of three */
+
+/* the Initiative menu's Clear: set apart from the rolls */
+.roll-menu-panel button.roll-menu-clear { justify-content: flex-start; margin-block-start: 4px; border-block-start: 1px solid var(--hairline); border-start-start-radius: 0; border-start-end-radius: 0; color: var(--blood-ink); }
+.roll-menu-panel button.roll-menu-clear svg { width: 14px; height: 14px; }

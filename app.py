@@ -5186,6 +5186,19 @@ def api_battle_initiative(pid):
 INITIATIVE_SCOPES = {'all': ('everyone', None), 'pc': ('the player characters', 0), 'npc': ('the NPCs and monsters', 1)}
 
 
+@app.route('/campaigns/<campaign:campaign_id>/api/battle/clear-initiative', methods=['POST'])
+@campaign_access_required
+@dm_required
+def api_battle_clear_initiative():
+    """Back to no initiative for everyone on the field.  Nobody is removed."""
+    db = get_db()
+    db.execute('UPDATE battle_participants SET initiative = 0 WHERE campaign_id = ?', (g.campaign_id,))
+    db.commit()
+    rows = _battle_rows(db)
+    db.close()
+    return jsonify(rows)
+
+
 @app.route('/campaigns/<campaign:campaign_id>/api/battle/roll-initiative', methods=['POST'])
 @campaign_access_required
 @dm_required
