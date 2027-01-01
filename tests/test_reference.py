@@ -103,8 +103,7 @@ LISTS_2014 = {
     '/backgrounds': {'results': [{'index': 'acolyte', 'name': 'Acolyte'}]},
     '/feats': {'results': [{'index': 'grappler', 'name': 'Grappler'}]},
     '/skills': {'results': [{'index': 'acrobatics', 'name': 'Acrobatics'}]},
-    '/rules': {'results': [{'index': 'adventuring', 'name': 'Adventuring'}]},
-    '/rule-sections': {'results': [{'index': 'cover', 'name': 'Cover'}]},
+    '/rules': {'results': [{'index': 'adventuring', 'name': 'Adventuring'}, {'index': 'cover', 'name': 'Cover'}]},
     '/languages': {'results': [{'index': 'common', 'name': 'Common'}]},
 }
 DETAILS_2014 = {
@@ -150,7 +149,7 @@ DETAILS_2014 = {
     '/feats/grappler': {'name': 'Grappler', 'prerequisites': [{'ability_score': {'name': 'STR'}, 'minimum_score': 13}], 'desc': ['Advantage on grapples.']},
     '/skills/acrobatics': {'name': 'Acrobatics', 'desc': ['Stay on your feet.'], 'ability_score': {'name': 'DEX'}},
     '/rules/adventuring': {'name': 'Adventuring', 'desc': '# Adventuring\n\n**Time** matters.'},
-    '/rule-sections/cover': {'name': 'Cover', 'desc': '## Cover\n\nHalf cover gives +2.'},
+    '/rules/cover': {'name': 'Cover', 'desc': '## Cover\n\nHalf cover gives +2.'},
     '/languages/common': {'name': 'Common', 'type': 'Standard', 'script': 'Common', 'typical_speakers': ['Humans']},
 }
 
@@ -388,7 +387,7 @@ def test_2014_has_its_own_lists_and_kinds(fake_api):
     assert [r['name'] for r in srd.search('spells', 'fire', edition='2014')] == ['Fireball']
     assert [r['id'] for r in srd.search('species', '', edition='2014')] == ['races/elf', 'subraces/high-elf']
     assert [r['sub'] for r in srd.search('species', '', edition='2014')] == ['Race', 'Subrace']
-    assert [r['id'] for r in srd.search('rules', 'c', edition='2014')] == ['languages/common', 'rule-sections/cover', 'skills/acrobatics']
+    assert [r['id'] for r in srd.search('rules', 'c', edition='2014')] == ['languages/common', 'rules/cover', 'skills/acrobatics']
     assert '2014:/spells' in fake_api and '/spells' not in fake_api         # asked the 2014 API, not the 2024 one
     assert [r['name'] for r in srd.search('spells', 'fire')] == ['Fire Bolt', 'Fireball']          # no edition = 2024
     with pytest.raises(srd.SrdError):
@@ -428,7 +427,7 @@ def test_2014_classes_races_backgrounds_and_feats():
 
 def test_2014_rules_drop_markdown_marks_and_describe_languages():
     assert srd.detail('rules', 'rules/adventuring', edition='2014')['body'] == 'Adventuring\n\nTime matters.'
-    assert srd.detail('rules', 'rule-sections/cover', edition='2014')['body'] == 'Cover\n\nHalf cover gives +2.'
+    assert srd.detail('rules', 'rules/cover', edition='2014')['body'] == 'Cover\n\nHalf cover gives +2.'
     assert dict(srd.detail('rules', 'languages/common', edition='2014')['facts']) == {'Type': 'Standard', 'Script': 'Common', 'Typical speakers': 'Humans'}
 
 

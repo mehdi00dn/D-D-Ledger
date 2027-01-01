@@ -44,9 +44,9 @@ KINDS_2014 = {
     'spells': ['spells'], 'monsters': ['monsters'], 'items': ['equipment', 'magic-items'], 'conditions': ['conditions'],
     'classes': ['classes', 'subclasses'], 'species': ['races', 'subraces'], 'backgrounds': ['backgrounds'], 'feats': ['feats'],
     'rules': ['skills', 'ability-scores', 'damage-types', 'weapon-properties', 'magic-schools', 'languages', 'alignments',
-              'rules', 'rule-sections'],
+              'rules'],                                    # the API folded its rule sections into rules (December 2026)
 }
-COLL_LABEL.update({'races': 'Race', 'subraces': 'Subrace', 'rules': 'Rule', 'rule-sections': 'Rule'})
+COLL_LABEL.update({'races': 'Race', 'subraces': 'Subrace', 'rules': 'Rule'})
 # edition -> what the page needs to know: its kinds, the tab for "species", and the licence line
 EDITIONS = {
     '2024': {'kinds': KINDS, 'species_tab': 'Species', 'label': '2024 rules', 'srd': 'System Reference Document 5.2.1'},
@@ -526,6 +526,8 @@ def _rule(coll, d):
         body = body or str(d.get('note') or '')
     elif coll == 'poisons':
         facts += [('Type', str(d.get('type') or '').capitalize()), ('Cost', f'{d["cost"]} gp' if d.get('cost') is not None else '')]
+    if coll == 'rules' and not body and d.get('children'):       # a heading with no text of its own: say what is under it
+        body = 'Includes: ' + ', '.join(_named(d['children'])) + '.'
     return {'title': title, 'subtitle': label, 'facts': [(k, v) for k, v in facts if v], 'body': body}
 
 

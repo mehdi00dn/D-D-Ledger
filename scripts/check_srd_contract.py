@@ -62,11 +62,11 @@ SAMPLES_2014 = {
     'backgrounds': ('backgrounds/acolyte', {'name': str, 'starting_proficiencies': list, 'feature': dict}),
     'feats': ('feats/grappler', {'name': str, 'prerequisites': list, 'desc': list}),
     'rules:skill': ('skills/acrobatics', {'name': str, 'desc': list, 'ability_score': dict}),
-    'rules:rule': ('rules/adventuring', {'name': str, 'desc': str}),
+    # a rule's text is optional: a heading may hold only other rules
+    'rules:rule': ('rules/adventuring', {'name': str}, False),
 }
 LISTS_2014 = ('spells', 'monsters', 'equipment', 'magic-items', 'classes', 'subclasses', 'races', 'subraces', 'backgrounds', 'feats',
-              'skills', 'ability-scores', 'damage-types', 'weapon-properties', 'magic-schools', 'languages', 'alignments', 'rules',
-              'rule-sections')
+              'skills', 'ability-scores', 'damage-types', 'weapon-properties', 'magic-schools', 'languages', 'alignments', 'rules')
 EDITIONS = {'2024': (SAMPLES, LISTS), '2014': (SAMPLES_2014, LISTS_2014)}
 
 
