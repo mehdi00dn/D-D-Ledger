@@ -229,6 +229,8 @@ def test_the_minimum_role_is_actually_let_in(appmod, make_user):
     who = {MEMBER: 'player', DM: 'dm', OWNER: 'owner'}
     ok = 0
     for rule, method in campaign_routes(appmod):
+        if rule.endpoint == 'api_map_picture':
+            continue                       # the table's drawing is a shape, not a picture: test_map_picture_fog.py covers this route
         need = level(rule.endpoint, method)
         t = Table(appmod, make_user)
         resp = send(t.clients[who[need]], method, t.url(rule), t.body(rule.endpoint))

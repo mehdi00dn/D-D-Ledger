@@ -141,7 +141,7 @@ def test_the_dm_clears_initiative_without_removing_anyone(make_user):
     dm, player = make_user(), make_user()
     cid = dm.new_campaign()
     dm.add_member(cid, player)
-    dm.add_to_battle(cid, dm.new_character(cid, name='Ayla'))
+    dm.add_to_battle(cid, dm.new_character(cid, name='Clarity'))
     dm.json(f'/campaigns/{cid}/api/battle/roll-initiative', {})
     assert player.json(f'/campaigns/{cid}/api/battle/clear-initiative', {}).status_code in (302, 403)
     rows = dm.json(f'/campaigns/{cid}/api/battle/clear-initiative', {}).get_json()

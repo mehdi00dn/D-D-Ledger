@@ -120,6 +120,7 @@ def test_docked_buttons_sit_above_the_open_tray_and_wording_matches_touch(pw, sh
 def test_measure_picker_stays_on_screen_on_a_phone(pw, shared_server):
     base, dm, api, mid, ctx = _map(pw, shared_server, 'Touch measure')
     page = ctx.new_page(); _open(page, base, api)
+    page.locator('#map-toolbar-toggle').click(); page.wait_for_timeout(300)                # Measure is in the tools tray on a phone
     page.locator('#map-toolbar [data-tool="ruler"]').click(); page.wait_for_timeout(300)
     box = page.locator('#measure-picker').bounding_box()
     assert box['x'] >= 0 and box['x'] + box['width'] <= 390 + 0.5, box
@@ -148,6 +149,7 @@ def test_ruler_still_draws_when_zoomed_in_on_a_sharp_phone_screen(pw, shared_ser
     ctx = pw.new_context(viewport={'width': 390, 'height': 844}, has_touch=True, is_mobile=True, device_scale_factor=3)
     ctx.add_cookies([{'name': SESSION_COOKIE, 'value': dm.s.cookies.get(SESSION_COOKIE), 'url': base}])
     page = ctx.new_page(); errors = _open(page, base, api); page.wait_for_timeout(500)
+    page.locator('#map-toolbar-toggle').click(); page.wait_for_timeout(300)                # Measure is in the tools tray on a phone
     page.locator('#map-toolbar [data-tool="ruler"]').click(); page.wait_for_timeout(300)
     f = Finger(page)
     box = page.locator('#map-canvas').bounding_box(); cx, cy = box['x'] + box['width'] / 2, box['y'] + box['height'] / 2

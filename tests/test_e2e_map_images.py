@@ -73,12 +73,11 @@ def test_add_image_goes_beside_the_map_draws_selects_and_undoes(pw, shared_serve
     # the grid runs over the picture: along a grid line the red is crossed by the line
     line = _canvas_pixel(page, (int(row['cx'] // 50) + 1) * 50, row['cy'] + 3)
     assert line[:3] != [r, g, b], line
-    # it is selected right away, and Delete removes it; undo brings it back
-    page.keyboard.press('Delete'); page.wait_for_timeout(400)
+    # it is selected right away, and Delete removes it after asking: its file goes too, so there is nothing to undo to
+    page.keyboard.press('Delete'); page.click('#confirm-modal-yes'); page.wait_for_timeout(400)
     assert dm.get(f'{api}/drawings').json() == []
     page.keyboard.press('Control+z'); page.wait_for_timeout(600)
-    back = dm.get(f'{api}/drawings').json()
-    assert [r['kind'] for r in back] == ['image'] and back[0]['url'] == row['url']
+    assert dm.get(f'{api}/drawings').json() == []
     assert not errors, errors
     ctx.close()
 
@@ -90,7 +89,7 @@ def test_the_canvas_is_just_the_map_again_when_the_picture_is_removed(pw, shared
     _add_picture(page, dm, api)
     grown = page.evaluate("() => document.getElementById('map-canvas').width")
     assert grown > 1000
-    page.keyboard.press('Delete'); page.wait_for_timeout(500)
+    page.keyboard.press('Delete'); page.click('#confirm-modal-yes'); page.wait_for_timeout(500)
     assert page.evaluate("() => { const c = document.getElementById('map-canvas'); return [c.width, c.height, c.style.width, c.style.left]; }") == plain
     assert not errors, errors
     ctx.close()
@@ -100,9 +99,9 @@ def test_a_picture_menu_has_only_resize_rotate_and_remove(pw, shared_server):
     dm, api, ctx, page, errors = _open_map(pw, shared_server, 'Picture menu')
     _add_picture(page, dm, api)
     expect(page.locator('#shape-action-bubble')).to_be_visible()
-    for hidden in ('#shape-hide-btn', '#shape-attach-btn', '#shape-lock-btn', '#shape-angle-toggle'):
+    for hidden in ('#shape-hide-btn', '#shape-attach-btn', '#shape-angle-toggle'):
         expect(page.locator(hidden)).to_be_hidden()
-    for shown in ('#shape-resize-toggle', '#shape-rotate-toggle', '#shape-delete-btn'):
+    for shown in ('#shape-resize-toggle', '#shape-rotate-toggle', '#shape-lock-btn', '#shape-delete-btn'):
         expect(page.locator(shown)).to_be_visible()
     expect(page.locator('#shape-style-group')).to_be_hidden()              # no colour or fill for a picture
     assert not errors, errors

@@ -135,5 +135,5 @@ def test_the_shapes_menu_with_its_picture_button_stays_on_a_phone_screen(pw, sha
         page.locator('#shapes-flyout [data-flyout-trigger]').tap(); page.wait_for_timeout(400)
         box = page.locator('#shapes-flyout .tool-flyout-menu-inner').bounding_box()
         assert box['x'] >= 0 and box['x'] + box['width'] <= w and box['y'] >= 0, (w, h, box)
-        assert len(page.locator('#shapes-flyout .tool-flyout-menu-inner .map-tool-btn').all()) == 6
+        assert len(page.locator('#shapes-flyout .tool-flyout-menu-inner .map-tool-btn').all()) == 5     # Add image has its own button
         ctx.close()

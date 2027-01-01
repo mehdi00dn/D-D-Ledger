@@ -195,12 +195,12 @@ html:not(.js) .lp-fog-static { display: block; }
 }
 
 /* the first position of each token (the squares of the tutorial's map; the centre of a square is .5) */
-.lp-tok--kael { left: 61.3636%; top: 31.8182%; }
-.lp-tok--sera { left: 56.8182%; top: 4.5455%; }
-.lp-tok--thalric { left: 43.1818%; top: 40.9091%; }
-.lp-tok--nyx { left: 52.2727%; top: 31.8182%; }
-.lp-tok--gminion { left: 11.3636%; top: 86.3636%; }
-.lp-tok--gwarrior { left: 25.0000%; top: 77.2727%; }
+.lp-tok--kael { left: 61.3636%; top: 31.8182%; } /* phys */
+.lp-tok--sera { left: 56.8182%; top: 4.5455%; } /* phys */
+.lp-tok--thalric { left: 43.1818%; top: 40.9091%; } /* phys */
+.lp-tok--nyx { left: 52.2727%; top: 31.8182%; } /* phys */
+.lp-tok--gminion { left: 11.3636%; top: 86.3636%; } /* phys */
+.lp-tok--gwarrior { left: 25.0000%; top: 77.2727%; } /* phys */
 
 /* what just happened on the map is announced, not printed under it */
 .lp-mapfoot .lp-readout { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

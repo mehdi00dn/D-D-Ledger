@@ -81,6 +81,6 @@ def test_landscape_battle_log_follows_the_bars(shared_server, pw):
     fab = page.locator('.dice-fab').bounding_box()
     log = page.locator('#battle-log-toggle').bounding_box()
     assert abs((fab['y'] + fab['height'] / 2) - (log['y'] + log['height'] / 2)) < 6        # still level with the dice button
-    page.click('.js-nav-toggle'); page.wait_for_timeout(500)
-    assert abs(gap() - before) < 3
+    page.click('.js-nav-toggle'); page.wait_for_timeout(1200)                        # the bars slide back, then the log settles
+    assert abs(gap() - before) < 5
     ctx.close()

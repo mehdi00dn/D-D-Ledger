@@ -1969,6 +1969,7 @@ def test_battle_log_is_collapsible_small_and_live(pw, shared_server):
     assert dpage.locator('#battle-log-sheet').is_hidden()
     bar.click()
     playwright.expect(dpage.locator('#battle-log-sheet')).to_be_visible()
+    dpage.wait_for_timeout(600)                                                     # let it finish rising before it is measured
     assert dpage.locator('#battle-log-list .bl-item').count() == 1
     blur = lambda sel: dpage.locator(sel).evaluate('(el) => getComputedStyle(el).backdropFilter || getComputedStyle(el).webkitBackdropFilter')
     sheet_bg = dpage.locator('#battle-log-sheet').evaluate('(el) => getComputedStyle(el).backgroundColor')
